@@ -68,6 +68,14 @@ class MainWindow(QMainWindow):
         self.status_label.setObjectName("status-label")
         layout.addWidget(self.status_label)
 
+        self.sample_badge = QLabel("示例模式")
+        self.sample_badge.setObjectName("sample-badge")
+        self.sample_badge.setStyleSheet(
+            "color: #b3541f; border: 1px solid #d9a06b; border-radius: 4px; padding: 2px 6px;"
+        )
+        self.sample_badge.hide()
+        layout.addWidget(self.sample_badge)
+
         retry_row = QHBoxLayout()
         self.retry_translation_button = QPushButton("重试翻译")
         self.retry_translation_button.setObjectName("retry-translation-button")
@@ -100,6 +108,13 @@ class MainWindow(QMainWindow):
         self._update_status(snapshot)
         self._update_retry_buttons(snapshot)
         self.result_view.render(snapshot)
+
+    def set_sample_mode(self, enabled: bool) -> None:
+        """显示或隐藏“示例模式”标识，明确区分样例模式与正常模式。"""
+        if enabled:
+            self.sample_badge.show()
+        else:
+            self.sample_badge.hide()
 
     def attach_coordinator(self, coordinator: "TaskCoordinator") -> None:
         """把窗口的请求信号接到协调器，并把协调器的状态与追问信号接回窗口。"""
