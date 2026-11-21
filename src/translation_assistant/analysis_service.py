@@ -1,0 +1,144 @@
+"""翻译、解析与追问的业务服务。
+
+``AnalysisService`` 组织两类 JSON 请求（翻译、解析）与一类自然语言请求（追问），
+调用注入的 ``ModelClient``，把回复解码为 JSON 后交给 T1 的校验函数转换成稳定业务
+对象。业务服务不依赖窗口或某个供应商，可用固定回复和错误独立验证。
+
+解析失败独立向上报告，不修改翻译对象（``TranslationResult`` 不可变）。系统提示是固定
+教学指令，原文只进入请求数据字段，因此命令句不会覆盖系统提示。
+"""
+
+from __future__ import annotations
+
+import json
+
+from translation_assistant.domain import (
+    AnalysisResult,
+    FollowUpContext,
+    FollowUpTurn,
+    TranslationResult,
+)
+from translation_assistant.errors import InputError, InvalidModelResponse
+from translation_assistant.model_client import ModelClient
+from translation_assistant.prompts import (
+    ANALYSIS_SYSTEM_PROMPT,
+    FOLLOW_UP_SYSTEM_PROMPT,
+    TRANSLATION_SYSTEM_PROMPT,
+)
+from translation_assistant.validation import parse_analysis, parse_translation
+
+
+def _decode_json(response: str) -> dict[str, object]:
+    """把模型回复解码为 JSON 对象。
+
+    允许去掉包裹整个回复的一层 Markdown JSON 围栏；不从混杂的散文中猜测、截取或执行
+    代码。解码失败或结果不是对象时抛出 ``InvalidModelResponse``。
+    """
+    text = response.strip()
+    if text.startswith("```"):
+        first_newline = text.find("\n")
+        if first_newline != -1:
+            text = text[first_newline + 1 :]
+        if text.endswith("```"):
+            text = text[:-3]
+        text = text.strip()
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise InvalidModelResponse(f"模型回复不是有效 JSON：{exc}") from exc
+    if not isinstance(data, dict):
+        raise InvalidModelResponse("模型回复必须是 JSON 对象")
+    return data
+
+
+def _build_analysis_payload(translation: TranslationResult) -> dict[str, object]:
+    """组织解析请求：携带原文、逐句译文与本地稳定句子编号。"""
+    return {
+        "source": translation.normalized_source,
+        "sentences": [
+            {"id": s.id, "source": s.source, "translation": s.translation}
+            for s in translation.sentences
+        ],
+    }
+
+
+def _build_follow_up_payload(
+    context: FollowUpContext,
+    question: str,
+    history: tuple[FollowUpTurn, ...],
+) -> dict[str, object]:
+    """组织追问请求：冻结所选原句、该句解析、相关词汇、全文上下文、问题与历史。"""
+    return {
+        "sentence": {
+            "id": context.sentence.id,
+            "source": context.sentence.source,
+            "translation": context.sentence.translation,
+        },
+        "analysis": {
+            "skeleton": context.analysis.skeleton,
+            "structure_explanation": context.analysis.structure_explanation,
+            "grammar": [
+                {
+                    "quote": g.quote,
+                    "plain_explanation": g.plain_explanation,
+                    "term": g.term,
+                }
+                for g in context.analysis.grammar
+            ],
+        },
+        "vocabulary": [
+            {
+                "lemma": v.lemma,
+                "part_of_speech": v.part_of_speech,
+                "meaning": v.meaning,
+                "usage": v.usage,
+                "occurrences": [
+                    {"sentence_id": o.sentence_id, "surface": o.surface}
+                    for o in v.occurrences
+                ],
+            }
+            for v in context.vocabulary
+        ],
+        "context": context.normalized_source,
+        "question": question,
+        "history": [{"question": t.question, "answer": t.answer} for t in history],
+    }
+
+
+class AnalysisService:
+    """两阶段业务调用与追问上下文组织。"""
+
+    def __init__(self, client: ModelClient) -> None:
+        self._client = client
+
+    def translate(self, task_id: str, source: str) -> TranslationResult:
+        """翻译阶段：请求原文翻译，解码并校验为 ``TranslationResult``。"""
+        response = self._client.complete(TRANSLATION_SYSTEM_PROMPT, {"source": source})
+        data = _decode_json(response)
+        return parse_translation(task_id, source, data)
+
+    def analyze(self, translation: TranslationResult) -> AnalysisResult:
+        """解析阶段：携带原文与逐句译文请求语法与词汇，解码并校验为 ``AnalysisResult``。"""
+        response = self._client.complete(
+            ANALYSIS_SYSTEM_PROMPT, _build_analysis_payload(translation)
+        )
+        data = _decode_json(response)
+        return parse_analysis(translation, data)
+
+    def follow_up(
+        self,
+        context: FollowUpContext,
+        question: str,
+        history: tuple[FollowUpTurn, ...],
+    ) -> str:
+        """追问：结合所选句子与历史回答问题，返回回答文本。
+
+        空白问题在调用模型前拒绝。
+        """
+        if not question or not question.strip():
+            raise InputError("问题不能为空")
+        response = self._client.complete(
+            FOLLOW_UP_SYSTEM_PROMPT,
+            _build_follow_up_payload(context, question, history),
+        )
+        return response
