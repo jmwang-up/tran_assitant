@@ -20,8 +20,9 @@
 | `tests/test_follow_up.py` | 追问展示、空白拒绝、按句历史、切换清空 | 7 通过 |
 | `tests/test_settings.py` | 配置读取、必需项检查 | 6 通过 |
 | `tests/test_model_client.py` | 请求格式、超时、认证/限流/连接/无效返回转换 | 9 通过 |
+| `tests/test_sample_client.py` | 示例模式单句/同段多句/多段落翻译与全流程 | 4 通过 |
 
-合计 **77 通过，0 失败**。
+合计 **81 通过，0 失败**。
 
 ## 二、验收样例状态（spec 第 10 节）
 
@@ -37,7 +38,7 @@
 | A08 | 任务 A/B 响应逆序 | `test_task_runner` | 自动测试通过 |
 | A09 | 解析尝试逆序 | `test_task_runner` | 自动测试通过 |
 | A10 | 追问切换句子/任务 | `test_follow_up` | 自动测试通过 |
-| A11 | 样例模式与无配置 | `test_model_client`、`test_settings`、offscreen 冒烟 | 自动测试通过；样例模式 offscreen 冒烟通过 |
+| A11 | 样例模式与无配置 | `test_model_client`、`test_settings`、`test_sample_client`、offscreen 冒烟 | 自动测试通过；样例模式覆盖单句/同段多句/多段落翻译与全流程 |
 | A12 | Windows 缩放、调整窗口、复制、关闭 | 无显示环境无法执行 | **待办：需 Windows 环境** |
 
 ## 三、真实模型质量

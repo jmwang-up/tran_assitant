@@ -120,13 +120,16 @@ class SampleClient:
     def complete(self, system_prompt: str, payload: dict[str, object]) -> str:
         if system_prompt == TRANSLATION_SYSTEM_PROMPT:
             source = str(payload["source"])
+            normalized = source.replace("\r\n", "\n").replace("\r", "\n")
+            segments = self._split_paragraphs(normalized)
+            if not segments:
+                segments = [normalized] if normalized else [""]
+            sentences = [
+                {"source": segment, "translation": f"（示例译文）{segment}"}
+                for segment in segments
+            ]
             return json.dumps(
-                {
-                    "sentences": [
-                        {"source": source, "translation": f"（示例译文）{source}"}
-                    ],
-                    "notes": ["示例模式：以下为固定样例，非真实翻译"],
-                },
+                {"sentences": sentences, "notes": ["示例模式：以下为固定样例，非真实翻译"]},
                 ensure_ascii=False,
             )
         if system_prompt == ANALYSIS_SYSTEM_PROMPT:
@@ -147,3 +150,19 @@ class SampleClient:
                 ensure_ascii=False,
             )
         return "（示例回答）这是示例模式下的追问回答。"
+
+    @staticmethod
+    def _split_paragraphs(text: str) -> list[str]:
+        """按空白行把文本拆成段落，返回每段的精确原文片段（不含跨段空白行）。"""
+        paragraphs: list[str] = []
+        current: list[str] = []
+        for line in text.split("\n"):
+            if line.strip() == "":
+                if current:
+                    paragraphs.append("\n".join(current))
+                    current = []
+            else:
+                current.append(line)
+        if current:
+            paragraphs.append("\n".join(current))
+        return paragraphs
