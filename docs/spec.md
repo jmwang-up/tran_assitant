@@ -246,7 +246,7 @@ TaskCoordinator.shutdown() -> None
 
 所有任务保持未完成状态。未来开始开发时，每个功能先写能复现需求的失败测试，再实现并确认通过。环境与配置步骤并入依赖它们的任务。测试中不调用付费服务；真实 API 验收单独进行。
 
-### T1 项目基础、数据模型与结果校验
+### Task 1: 项目基础、数据模型与结果校验
 
 **Files:** 创建 `pyproject.toml`、包目录、`domain.py`、`errors.py`、`validation.py`、`tests/test_validation.py` 和 `tests/fixtures/`。
 
@@ -261,7 +261,7 @@ TaskCoordinator.shutdown() -> None
 
 **完成标准：** 有效回复可以转换成稳定的内部对象；正文缺失、未知引用或结构错误会被拒绝，不产生半成品正式结果。
 
-### T2 翻译、解析与追问业务服务
+### Task 2: 翻译、解析与追问业务服务
 
 **Files:** 创建 `model_client.py` 的接口、`prompts.py`、`analysis_service.py`、`tests/fakes.py`、`tests/test_analysis_service.py`。
 
@@ -276,7 +276,7 @@ TaskCoordinator.shutdown() -> None
 
 **完成标准：** 业务服务不依赖窗口或某个供应商；三类请求内容完整，可用固定回复和错误独立验证。
 
-### T3 真实桌面窗口与结果阅读
+### Task 3: 真实桌面窗口与结果阅读
 
 **Files:** 创建 `ui/main_window.py`、`ui/result_view.py`、`__main__.py`、`tests/test_window.py`。
 
@@ -291,7 +291,7 @@ TaskCoordinator.shutdown() -> None
 
 **完成标准：** 可启动的 PySide6 窗口完整表达阅读流程，长段落可以逐句查看，尚无 API 时状态真实清晰。
 
-### T4 后台任务、重试与响应隔离
+### Task 4: 后台任务、重试与响应隔离
 
 **Files:** 创建 `ui/task_runner.py`、`tests/test_task_runner.py`；连接 `main_window.py` 与 `__main__.py`。
 
@@ -307,7 +307,7 @@ TaskCoordinator.shutdown() -> None
 
 **完成标准：** 窗口保持响应，失败时数据保留符合规格，旧任务和旧尝试不能覆盖当前状态。
 
-### T5 句子追问的窗口集成
+### Task 5: 句子追问的窗口集成
 
 **Files:** 修改 `ui/result_view.py`、`ui/main_window.py`、`ui/task_runner.py`；创建 `tests/test_follow_up.py`。
 
@@ -321,7 +321,7 @@ TaskCoordinator.shutdown() -> None
 
 **完成标准：** 用户可以围绕当前原句继续理解，历史与回答不会串到其他句子或任务。
 
-### T6 模型配置与真实服务适配
+### Task 6: 模型配置与真实服务适配
 
 **外部依赖：** 先明确使用联网还是本地模型；如采用联网，记录服务商、协议文档、模型名、地址、认证方式和可用凭据。此处是执行依赖，不要求当前提供密钥。服务商尚未指定，本文不虚构其请求路径或认证协议。
 
@@ -339,7 +339,7 @@ TaskCoordinator.shutdown() -> None
 
 **完成标准：** 测试适配器验证了协议映射；实际配置下的真实翻译、解析与追问另有验收证据。只有测试适配器通过不能把此任务的真实服务验收标为完成。
 
-### T7 Windows 运行、交付和最终验收
+### Task 7: Windows 运行、交付和最终验收
 
 **Files:** 创建 `README.md` 的运行与交付说明、`docs/acceptance.md`；若采用 PyInstaller，再创建 `packaging/windows.spec`。
 
