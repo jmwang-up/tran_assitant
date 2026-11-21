@@ -1,0 +1,191 @@
+<div id="win-translation-concept" aria-label="Windows 英文翻译助手界面草图">
+  <style>
+    #win-translation-concept { color-scheme: light dark; --app-bg: light-dark(#f5f6f8,#191d23); --app-panel: light-dark(#ffffff,#232831); --app-text: light-dark(#202735,#ecedf1); --app-dim: light-dark(#606c7e,#b0bac9); --app-line: light-dark(#dce1e8,#3b4451); --app-soft: light-dark(#edf2f8,#303c4d); --app-accent: light-dark(#315d97,#b3d0ff); --app-accent-bg: light-dark(#315d97,#b3d0ff); --app-on-accent: light-dark(#ffffff,#15283f); color: var(--app-text); font: 14px/1.7 "Segoe UI", "Microsoft YaHei", sans-serif; }
+    #win-translation-concept * { box-sizing: border-box; }
+    #win-translation-concept .app-window { background: var(--app-bg); border: 1px solid var(--app-line); border-radius: 12px; overflow: hidden; }
+    #win-translation-concept .app-header { display:flex; align-items:center; gap:12px; padding:16px 100px 16px 20px; border-bottom:1px solid var(--app-line); background:var(--app-panel); flex-wrap:wrap; }
+    #win-translation-concept .app-brand { display:flex; align-items:center; gap:9px; font-size:18px; font-weight:500; }
+    #win-translation-concept .app-caption { color:var(--app-dim); font-size:12px; }
+    #win-translation-concept .app-main { display:grid; grid-template-columns: minmax(0,1fr) minmax(0,1.1fr); gap:20px; padding:20px; }
+    #win-translation-concept .app-column { min-width:0; display:flex; flex-direction:column; gap:16px; }
+    #win-translation-concept .app-row { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; }
+    #win-translation-concept label, #win-translation-concept h3 { font-size:14px; font-weight:500; margin:0; }
+    #win-translation-concept p { margin:0; }
+    #win-translation-concept .app-select, #win-translation-concept .app-button { font:inherit; color:var(--app-text); background:var(--app-panel); border:1px solid var(--app-line); border-radius:6px; padding:6px 10px; max-width:100%; }
+    #win-translation-concept .app-select { min-height:38px; }
+    #win-translation-concept .app-button { cursor:pointer; }
+    #win-translation-concept .app-button:hover { background:var(--app-soft); }
+    #win-translation-concept .app-button:focus-visible, #win-translation-concept .app-select:focus-visible, #win-translation-concept textarea:focus-visible { outline:2px solid var(--app-accent); outline-offset:3px; }
+    #win-translation-concept .app-button[aria-pressed="true"] { background:var(--app-accent-bg); color:var(--app-on-accent); border-color:var(--app-accent-bg); }
+    #win-translation-concept .app-input { display:block; width:100%; min-height:126px; resize:vertical; padding:14px; background:var(--app-panel); color:var(--app-text); border:1px solid var(--app-line); border-radius:8px; font:16px/1.8 "Segoe UI", "Microsoft YaHei", sans-serif; }
+    #win-translation-concept .app-block { display:flex; flex-direction:column; gap:10px; }
+    #win-translation-concept .app-translation { background:var(--app-panel); border:1px solid var(--app-line); border-radius:8px; padding:16px; font-size:17px; }
+    #win-translation-concept .app-small { color:var(--app-dim); font-size:12px; }
+    #win-translation-concept .app-grammar { background:var(--app-panel); padding:18px; border:1px solid var(--app-line); border-radius:8px; display:flex; flex-direction:column; gap:16px; }
+    #win-translation-concept .app-parts { display:flex; flex-wrap:wrap; gap:7px; }
+    #win-translation-concept .app-parts .app-button { text-align:left; padding:7px 11px; }
+    #win-translation-concept .app-detail { display:flex; flex-direction:column; gap:8px; }
+    #win-translation-concept .app-term { color:var(--app-accent); font-size:12px; }
+    #win-translation-concept .app-example { border-top:1px solid var(--app-line); padding-top:12px; display:flex; flex-direction:column; gap:4px; }
+    #win-translation-concept .app-questions { display:flex; flex-wrap:wrap; gap:8px; }
+    #win-translation-concept .app-footer { padding:11px 20px; border-top:1px solid var(--app-line); color:var(--app-dim); font-size:12px; }
+    #win-translation-concept [hidden] { display:none !important; }
+    @media (max-width:720px) { #win-translation-concept .app-main { grid-template-columns:1fr; padding:14px; gap:20px; } #win-translation-concept .app-header { padding-left:14px; } }
+    @media (pointer:coarse) { #win-translation-concept .app-button, #win-translation-concept .app-select { min-height:44px; } }
+  </style>
+  <div class="app-window">
+    <header class="app-header">
+      <div class="app-brand"><i data-lucide="book-open" aria-hidden="true"></i><span>译知</span></div>
+      <span class="app-caption">Windows 独立窗口 · 界面草图</span>
+    </header>
+    <main class="app-main">
+      <section class="app-column" aria-label="原文与译文">
+        <div class="app-row">
+          <label for="wt-direction">翻译方向</label>
+          <select id="wt-direction" class="app-select">
+            <option value="en">英文 → 中文</option>
+            <option value="zh">中文 → 英文</option>
+          </select>
+        </div>
+        <div class="app-block">
+          <div class="app-row"><label for="wt-source">示例原文</label><span class="app-small">切换方向可体验另一条示例</span></div>
+          <textarea id="wt-source" class="app-input" readonly aria-label="示例原文">The book you recommended is worth reading.</textarea>
+        </div>
+        <div class="app-block">
+          <h3>译文</h3>
+          <p id="wt-translation" class="app-translation">你推荐的那本书值得一读。</p>
+        </div>
+        <div class="app-block">
+          <h3>为什么这样翻译</h3>
+          <p id="wt-translation-note">英文把 you recommended 放在 book 后面；中文习惯把“你推荐的”放在“书”前面。</p>
+        </div>
+      </section>
+      <section class="app-column" aria-label="语法讲解">
+        <div class="app-row"><h3>把这句话弄懂</h3><button type="button" id="wt-skeleton" class="app-button" aria-pressed="false">只看主干</button></div>
+        <div class="app-grammar">
+          <div class="app-block">
+            <span class="app-small">点一句中的词块，查看它的作用</span>
+            <div id="wt-parts" class="app-parts" role="group" aria-label="句子词块"></div>
+          </div>
+          <div id="wt-detail" class="app-detail" aria-live="polite">
+            <h3 id="wt-detail-title">这一段在说明“哪本书”</h3>
+            <p id="wt-detail-body">you recommended 的意思是“你推荐的”，补充说明前面的 book。先把它拿开，也能看到完整的句子主干。</p>
+            <p id="wt-detail-term" class="app-term">语法名称：定语从句</p>
+          </div>
+          <div id="wt-example" class="app-example">
+            <span class="app-small">换一句，也能用</span>
+            <p id="wt-example-en">The movie you mentioned is worth watching.</p>
+            <p id="wt-example-zh" class="app-small">你提到的那部电影值得一看。</p>
+          </div>
+        </div>
+        <div class="app-block">
+          <h3>继续弄懂</h3>
+          <div id="wt-questions" class="app-questions"></div>
+        </div>
+      </section>
+    </main>
+    <footer class="app-footer">中文讲解 · 先用白话理解，再回忆语法名称 · 当前展示内置示例</footer>
+  </div>
+</div>
+<script>
+(() => {
+  const root = document.getElementById('win-translation-concept');
+  const el = id => root.querySelector('#' + id);
+  const examples = {
+    en: {
+      source:'The book you recommended is worth reading.', translation:'你推荐的那本书值得一读。',
+      note:'英文把 you recommended 放在 book 后面；中文习惯把“你推荐的”放在“书”前面。',
+      parts:['The book','you recommended','is worth reading'],
+      details:[
+        ['先看“说的是谁”','The book 是“这本书”。把中间的修饰部分暂时拿开，句子的核心就是：这本书值得一读。','主语'],
+        ['这一段在说明“哪本书”','you recommended 的意思是“你推荐的”，补充说明前面的 book。先把它拿开，也能看到完整的句子主干。','定语从句'],
+        ['这一段在说明“值不值得读”','is 把“这本书”和“值得一读”连接起来。worth reading 说明这本书的价值。','系动词 + 表语']
+      ],
+      questions:[
+        ['为什么能省略 that？','把省略的词补回来','可以写成 The book that you recommended。that 指代 book，在从句里充当 recommended 的宾语。这种限定性定语从句中的宾语关系代词可以省略。','宾语关系代词的省略'],
+        ['为什么用 reading？','记住“值得做某事”','这里的常用结构是 be worth doing，意思是“值得做某事”。因此写 worth reading，不能直接写成 worth to read。','worth + 动名词']
+      ],
+      example:['The movie you mentioned is worth watching.','你提到的那部电影值得一看。']
+    },
+    zh: {
+      source:'我昨天买的书很有趣。', translation:'The book I bought yesterday is very interesting.',
+      note:'先说 The book，再用 I bought yesterday 补充“我昨天买的”，最后用 is very interesting 表达“很有趣”。',
+      parts:['The book','I bought yesterday','is very interesting'],
+      details:[
+        ['先确定句子在说什么','这句话在评价“我昨天买的那本书”。英语先说 The book，再补充是哪本书。','主语'],
+        ['这一段补充“哪本书”','I bought yesterday 表示“我昨天买的”，修饰前面的 book。因为有明确的过去时间 yesterday，buy 在这里用过去式 bought。','定语从句 + 一般过去时'],
+        ['为什么这里仍然用 is','is very interesting 表达现在对这本书的评价。买书发生在昨天，评价这本书不必跟着改成过去时。','系动词 + 表语']
+      ],
+      questions:[
+        ['为什么用 bought？','购买发生在昨天','yesterday 明确说明购买发生在过去，所以这里使用一般过去时。buy 是不规则动词，过去式是 bought。','一般过去时'],
+        ['为什么不用 was？','两件事可以发生在不同时间','bought 说的是昨天买书；is very interesting 说的是现在的评价。如果写 was very interesting，就把这个评价放到了过去的语境中。','从句与主句的时间']
+      ],
+      example:['The song you shared is very beautiful.','你分享的那首歌很好听。']
+    }
+  };
+  let state = { direction:'en', skeleton:false, detail:1 };
+  const design = { showTerms:true, showExample:true };
+  function save() {
+    if (window.openai && typeof window.openai.setWidgetState === 'function') {
+      Promise.resolve(window.openai.setWidgetState({modelContent:{platform:'Windows',direction:state.direction,view:'standalone-window'},privateContent:{...state}})).catch(() => {});
+    }
+  }
+  function showDetail(title, body, term) {
+    el('wt-detail-title').textContent = title;
+    el('wt-detail-body').textContent = body;
+    el('wt-detail-term').textContent = '语法名称：' + term;
+  }
+  function renderDesign() {
+    el('wt-detail-term').hidden = !design.showTerms;
+    el('wt-example').hidden = !design.showExample;
+  }
+  function render() {
+    const d = examples[state.direction];
+    el('wt-direction').value = state.direction;
+    el('wt-source').value = d.source;
+    el('wt-translation').textContent = d.translation;
+    el('wt-translation-note').textContent = d.note;
+    el('wt-skeleton').setAttribute('aria-pressed', String(state.skeleton));
+    el('wt-skeleton').textContent = state.skeleton ? '还原完整句' : '只看主干';
+    el('wt-parts').replaceChildren();
+    d.parts.forEach((text,index) => {
+      if (state.skeleton && index === 1) return;
+      const button = document.createElement('button');
+      button.type = 'button'; button.className = 'app-button'; button.textContent = text;
+      button.setAttribute('aria-pressed', String(index === state.detail));
+      button.addEventListener('click', () => { state.detail = index; render(); save(); });
+      el('wt-parts').append(button);
+    });
+    const detail = d.details[state.detail];
+    showDetail(...detail);
+    el('wt-example-en').textContent = d.example[0];
+    el('wt-example-zh').textContent = d.example[1];
+    el('wt-questions').replaceChildren();
+    d.questions.forEach(([label,title,body,term]) => {
+      const button = document.createElement('button');
+      button.type = 'button'; button.className = 'app-button'; button.textContent = label;
+      button.addEventListener('click', () => { showDetail(title,body,term); renderDesign(); });
+      el('wt-questions').append(button);
+    });
+    renderDesign();
+  }
+  function restore(saved) {
+    const candidate = saved && saved.privateContent;
+    if (!candidate || !examples[candidate.direction]) return;
+    state = {direction:candidate.direction,skeleton:!!candidate.skeleton,detail:Number.isInteger(candidate.detail) && candidate.detail >= 0 && candidate.detail <= 2 ? candidate.detail : 1};
+    if (state.skeleton && state.detail === 1) state.detail = 0;
+  }
+  if (window.openai) restore(window.openai.widgetState);
+  el('wt-direction').addEventListener('change', event => { state = {direction:event.target.value,skeleton:false,detail:1}; render(); save(); });
+  el('wt-skeleton').addEventListener('click', () => { state.skeleton = !state.skeleton; if (state.skeleton) state.detail = 0; render(); save(); });
+  window.addEventListener('openai:set_globals', event => {
+    if (event.detail && event.detail.globals && event.detail.globals.widgetState) { restore(event.detail.globals.widgetState); render(); }
+  });
+  render();
+  if (globalThis.Tweak) {
+    const tweak = new Tweak({container:root,onChange:renderDesign});
+    tweak.addToggle(design,'showTerms',{label:'显示语法名称'});
+    tweak.addToggle(design,'showExample',{label:'显示迁移例句'});
+  }
+})();
+</script>

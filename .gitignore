@@ -1,0 +1,21 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+env/
+.pytest_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# SDD scratch workspace (self-ignoring, kept out of git)
+.superpowers/
+
+# OS
+.DS_Store
+Thumbs.db
