@@ -151,6 +151,7 @@ class ResultView(QWidget):
         self._layout.addWidget(self._followup_section)
 
         self._current_sentences: dict[str, str] = {}
+        self._follow_up_sentence_id: str | None = None
 
     def _make_section(self, name: str, title: str) -> tuple[QWidget, QVBoxLayout]:
         section = QWidget()
@@ -178,6 +179,7 @@ class ResultView(QWidget):
         self.discussed_sentence_label.setText("正在讨论的原句：（未选择）")
         self.answer_label.setText("")
         self._current_sentences = {}
+        self._follow_up_sentence_id = None
 
         translation = snapshot.translation
         analysis = snapshot.analysis
@@ -216,6 +218,30 @@ class ResultView(QWidget):
         self.sentence_selected.emit(sentence_id)
         source = self._current_sentences.get(sentence_id, "")
         self.discussed_sentence_label.setText(f"正在讨论的原句：{source}")
+        # 切换句子时清空上一句的回答，避免旧回答串入当前区域
+        self._follow_up_sentence_id = sentence_id
+        self.answer_label.setText("")
+
+    def show_follow_up_waiting(self, token: object) -> None:
+        if self._follow_up_sentence_id is None:
+            return
+        if getattr(token, "sentence_id", None) != self._follow_up_sentence_id:
+            return
+        self.answer_label.setText("正在回答…")
+
+    def show_follow_up_answer(self, token: object, answer: str) -> None:
+        if self._follow_up_sentence_id is None:
+            return
+        if getattr(token, "sentence_id", None) != self._follow_up_sentence_id:
+            return
+        self.answer_label.setText(answer)
+
+    def show_follow_up_error(self, token: object, error_message: str) -> None:
+        if self._follow_up_sentence_id is None:
+            return
+        if getattr(token, "sentence_id", None) != self._follow_up_sentence_id:
+            return
+        self.answer_label.setText(f"回答失败：{error_message}")
 
     def _on_question_submit(self) -> None:
         question = self.question_input.text()

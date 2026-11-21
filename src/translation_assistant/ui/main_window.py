@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
 
 from translation_assistant.domain import TaskSnapshot
 from translation_assistant.ui.result_view import ResultView
+from translation_assistant.ui.task_runner import TaskCoordinator
 
 _PHASE_TEXT = {
     "idle": "就绪",
@@ -45,6 +46,7 @@ class MainWindow(QMainWindow):
         super().__init__(parent)
         self.setWindowTitle("英文阅读翻译助手")
         self.resize(900, 720)
+        self._coordinator: TaskCoordinator | None = None
         self._build_ui()
 
     def _build_ui(self) -> None:
@@ -98,6 +100,20 @@ class MainWindow(QMainWindow):
         self._update_status(snapshot)
         self._update_retry_buttons(snapshot)
         self.result_view.render(snapshot)
+
+    def attach_coordinator(self, coordinator: "TaskCoordinator") -> None:
+        """把窗口的请求信号接到协调器，并把协调器的状态与追问信号接回窗口。"""
+        self._coordinator = coordinator
+        self.submit_requested.connect(coordinator.submit)
+        self.retry_translation_requested.connect(coordinator.retry_translation)
+        self.retry_analysis_requested.connect(coordinator.retry_analysis)
+        self.sentence_selected.connect(coordinator.select_sentence)
+        self.question_requested.connect(coordinator.ask)
+        coordinator.snapshot_changed.connect(self.render)
+        coordinator.follow_up_started.connect(self.result_view.show_follow_up_waiting)
+        coordinator.follow_up_finished.connect(self.result_view.show_follow_up_answer)
+        coordinator.follow_up_failed.connect(self.result_view.show_follow_up_error)
+        self.destroyed.connect(coordinator.shutdown)
 
     def _update_status(self, snapshot: TaskSnapshot) -> None:
         phase_text = _PHASE_TEXT.get(snapshot.phase, snapshot.phase)

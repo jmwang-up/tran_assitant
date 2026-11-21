@@ -32,13 +32,7 @@ def main() -> int:
     coordinator = TaskCoordinator(service)
 
     window = MainWindow()
-    window.submit_requested.connect(coordinator.submit)
-    window.retry_translation_requested.connect(coordinator.retry_translation)
-    window.retry_analysis_requested.connect(coordinator.retry_analysis)
-    window.sentence_selected.connect(coordinator.select_sentence)
-    window.question_requested.connect(coordinator.ask)
-    coordinator.snapshot_changed.connect(window.render)
-    window.destroyed.connect(coordinator.shutdown)
+    window.attach_coordinator(coordinator)
 
     window.show()
     return app.exec()
