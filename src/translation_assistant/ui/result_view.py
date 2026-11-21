@@ -218,7 +218,10 @@ class ResultView(QWidget):
         self.discussed_sentence_label.setText(f"正在讨论的原句：{source}")
 
     def _on_question_submit(self) -> None:
-        self.question_requested.emit(self.question_input.text())
+        question = self.question_input.text()
+        if not question.strip():
+            return
+        self.question_requested.emit(question)
 
     def _clear_layout(self, layout: QVBoxLayout) -> None:
         while layout.count():
