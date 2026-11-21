@@ -53,6 +53,18 @@ TRANSLATION_ASSISTANT_SAMPLE=1 python -m translation_assistant
 python -m translation_assistant
 ```
 
+## 打包交付（Windows）
+
+在 Windows 上使用 PyInstaller 打包为窗口化可执行程序：
+
+```bash
+python -m pip install pyinstaller
+pyinstaller packaging/windows.spec
+```
+
+产物在 `dist/translation_assistant/` 目录，可在未安装 Python 的目标 Windows 环境直接启动。
+打包配置见 [packaging/windows.spec](packaging/windows.spec)。
+
 ## 测试
 
 无显示环境（如 Linux CI）可设置 `QT_QPA_PLATFORM=offscreen`：
