@@ -55,3 +55,29 @@ def test_validate_raises_when_api_key_missing():
     settings = Settings("https://api.example.com/v1", "test-model", "")
     with pytest.raises(ConfigurationError):
         settings.validate()
+
+
+def test_load_from_qsettings():
+    from PySide6.QtCore import QSettings
+    qs = QSettings("translation-assistant", "test")
+    qs.clear()
+    qs.setValue("base_url", "https://api.example.com/v1")
+    qs.setValue("model", "test-model")
+    qs.setValue("api_key", "test-key")
+    qs.setValue("timeout", 60)
+    settings = Settings.load(qs)
+    assert settings.base_url == "https://api.example.com/v1"
+    assert settings.model == "test-model"
+    assert settings.api_key == "test-key"
+    assert settings.timeout == 60.0
+
+
+def test_save_to_qsettings():
+    from PySide6.QtCore import QSettings
+    qs = QSettings("translation-assistant", "test")
+    qs.clear()
+    Settings("https://api.example.com/v1", "test-model", "test-key", 45.0).save(qs)
+    assert qs.value("base_url") == "https://api.example.com/v1"
+    assert qs.value("model") == "test-model"
+    assert qs.value("api_key") == "test-key"
+    assert float(qs.value("timeout")) == 45.0
