@@ -22,6 +22,7 @@ from translation_assistant.model_registry import ModelRegistry, ModelService
 from translation_assistant.preferences import FONT_SIZES, Preferences
 from translation_assistant.settings import DEFAULT_TIMEOUT
 from translation_assistant.ui.model_service_editor import ModelServiceEditor
+from translation_assistant.ui.history_page import HistoryPage
 from translation_assistant.ui.settings_sections import (
     CollapsibleSection, form_layout, scroll_page, text_label,
 )
@@ -74,10 +75,16 @@ class _DiscoveryWorker:
 class SettingsDialog(QDialog):
     """所有编辑只修改草稿；保存统一提交注册表与阅读偏好。"""
 
+    logout_requested = Signal()
+
     def __init__(self, qsettings: QSettings, parent: QWidget | None = None, *,
-                 discoverer: Discoverer | None = None) -> None:
+                 discoverer: Discoverer | None = None, history_store=None,
+                 summary_client_factory=None, user_name: str | None = None) -> None:
         super().__init__(parent)
         self._qsettings = qsettings
+        self._history_store = history_store
+        self._summary_client_factory = summary_client_factory
+        self._user_name = user_name
         self._discoverer = discoverer if discoverer is not None else discover_models
         self._generation = 0
         self._closed = False
@@ -110,22 +117,30 @@ class SettingsDialog(QDialog):
         self.navigation.setObjectName("settings-navigation")
         self.navigation.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.navigation.addItems(["模型服务", "外观", "语法讲解"])
+        self.navigation.addItem("历史记录")
+        if self._user_name is not None:
+            self.navigation.addItem("账号")
         self.navigation.setMinimumWidth(110)
         self.pages = QStackedWidget()
         self.pages.setObjectName("settings-pages")
         self.pages.addWidget(self._build_services_page())
         self.pages.addWidget(self._build_appearance_page())
         self.pages.addWidget(self._build_grammar_page())
+        self.history_page = HistoryPage(self._history_store, summary_client_factory=self._summary_client_factory)
+        self.pages.addWidget(self.history_page)
+        if self._user_name is not None:
+            self.pages.addWidget(self._build_account_page())
         columns.addWidget(self.navigation)
         columns.addWidget(self.pages)
         columns.setStretchFactor(0, 0)
         columns.setStretchFactor(1, 1)
         columns.setSizes([140, 810])
         self.navigation.currentRowChanged.connect(self.pages.setCurrentIndex)
+        self.navigation.currentRowChanged.connect(lambda row: self.history_page.refresh() if row == 3 else None)
         self.navigation.setCurrentRow(0)
         layout.addWidget(columns, 1)
         footer = QHBoxLayout()
-        footer.addWidget(text_label("保存后应用全部更改。", "settings-save-hint"), 1)
+        footer.addWidget(text_label("配置保存后应用；历史操作单独确认。", "settings-save-hint"), 1)
         self.cancel_button = QPushButton("取消")
         self.cancel_button.setObjectName("cancel-button")
         self.cancel_button.clicked.connect(self.reject)
@@ -238,6 +253,26 @@ class SettingsDialog(QDialog):
         self.registered_models_list.currentItemChanged.connect(self._update_model_buttons)
         self.use_model_button.clicked.connect(self._on_use_model)
         self.remove_model_button.clicked.connect(self._on_remove_model)
+
+    def _build_account_page(self) -> QWidget:
+        scroll, _, layout = scroll_page("account-scroll")
+        section = CollapsibleSection("本机账号", "account-settings")
+        section.content_layout.addWidget(text_label(f"当前登录：{self._user_name}"))
+        section.content_layout.addWidget(text_label(
+            "模型服务、外观、语法偏好、翻译记录和总结报告分别保存在此账号下。数据存放于当前电脑。"
+        ))
+        section.content_layout.addWidget(text_label("退出登录会放弃尚未保存的设置，正在等待的结果将停止接收。"))
+        self.logout_button = QPushButton("退出登录")
+        self.logout_button.setObjectName("logout-button")
+        self.logout_button.clicked.connect(self._request_logout)
+        section.content_layout.addWidget(self.logout_button)
+        layout.addWidget(section)
+        layout.addStretch(1)
+        return scroll
+
+    def _request_logout(self) -> None:
+        self.logout_requested.emit()
+        self.reject()
 
     def _load_from_qsettings(self) -> None:
         preferences = Preferences.load(self._qsettings)
@@ -538,22 +573,40 @@ class SettingsDialog(QDialog):
             return
         family = self.font_combo.currentFont().family() if self.font_combo.currentIndex() >= 0 else ""
         preferences = Preferences(family, self.size_combo.currentText(), self.grammar_checkbox.isChecked())
-        registry.save(self._qsettings)
-        preferences.save(self._qsettings)
-        self._qsettings.sync()
+        # Qt retains the first error on a QSettings instance. Each retry gets a
+        # fresh status while sharing the same backing store with session readers.
+        writer = QSettings(self._qsettings.fileName(), self._qsettings.format())
+        writer.setFallbacksEnabled(False)
+        keys = ("model_registry", "base_url", "model", "api_key", "timeout",
+                "font_family", "font_size", "grammar_enabled")
+        original = {key: writer.value(key) for key in keys if writer.contains(key)}
+        preferences.save(writer)
+        registry.save(writer)  # Syncs the registry and pending preference changes together.
+        if writer.status() != QSettings.Status.NoError:
+            for key in keys:
+                if key in original:
+                    writer.setValue(key, original[key])
+                else:
+                    writer.remove(key)
+            writer.sync()
+            QMessageBox.warning(self, "保存失败", "无法写入设置，请检查设置目录的写入权限后重试。")
+            return
         self.accept()
 
     def accept(self) -> None:
+        self.history_page.shutdown()
         self._closed = True
         self._generation += 1
         super().accept()
 
     def reject(self) -> None:
+        self.history_page.shutdown()
         self._closed = True
         self._generation += 1
         super().reject()
 
     def closeEvent(self, event: QCloseEvent) -> None:
+        self.history_page.shutdown()
         self._closed = True
         self._generation += 1
         super().closeEvent(event)

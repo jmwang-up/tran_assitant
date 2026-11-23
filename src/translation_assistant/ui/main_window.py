@@ -4,7 +4,7 @@ from __future__ import annotations
 from PySide6.QtCore import QElapsedTimer, QMimeData, QSettings, Qt, QTimer, Signal
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QFrame, QHBoxLayout, QLabel, QMainWindow,
+    QDialog, QFrame, QHBoxLayout, QLabel, QMainWindow,
     QPlainTextEdit, QProgressBar, QPushButton, QSplitter, QVBoxLayout, QWidget,
 )
 
@@ -33,6 +33,7 @@ class MainWindow(QMainWindow):
     sentence_selected = Signal(str)
     question_requested = Signal(str)
     settings_requested = Signal()
+    closed = Signal()
 
     def __init__(self, qsettings: QSettings | None = None, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -88,6 +89,12 @@ class MainWindow(QMainWindow):
         self.config_hint.setWordWrap(True)
         self.config_hint.hide()
         layout.addWidget(self.config_hint)
+        self.history_hint = QLabel()
+        self.history_hint.setTextFormat(Qt.PlainText)
+        self.history_hint.setWordWrap(True)
+        self.history_hint.setObjectName("config-hint")
+        self.history_hint.hide()
+        layout.addWidget(self.history_hint)
         self.sample_badge = QLabel("示例模式")
         self.sample_badge.setObjectName("sample-badge")
         self.sample_badge.hide()
@@ -310,3 +317,17 @@ class MainWindow(QMainWindow):
     def _update_retry_buttons(self, snapshot: TaskSnapshot) -> None:
         self.retry_translation_button.setVisible(snapshot.phase == "translation_failed")
         self.retry_analysis_button.setVisible(snapshot.phase == "analysis_failed")
+
+    def show_history_error(self, message: str) -> None:
+        self.history_hint.setText(message)
+        self.history_hint.show()
+
+    def closeEvent(self, event) -> None:
+        if self._coordinator is not None:
+            self._coordinator.shutdown()
+        for dialog in self.findChildren(QDialog):
+            dialog.reject()
+        self._progress_timer.stop()
+        super().closeEvent(event)
+        if event.isAccepted():
+            self.closed.emit()

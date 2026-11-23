@@ -1,18 +1,18 @@
 """桌面启动入口：创建应用、装配接口与窗口、启动事件循环。
 
-读取 ``QSettings`` 中的模型服务配置，配置完整时使用 OpenAI 兼容 HTTP 客户端，配置缺失时
-使用未配置占位客户端（提交时如实提示缺少配置）。装配 ``AnalysisService`` 与
-``TaskCoordinator``，把窗口的请求信号接到协调器，把协调器的状态与追问信号接回窗口。
-设置按钮打开统一设置对话框：保存后应用阅读偏好，仅模型配置变化时替换客户端。
+先显示本机账号登录，认证成功后仅装配该用户的配置、历史仓库和阅读窗口。
+模型配置完整时使用 OpenAI 兼容 HTTP 客户端，缺失时如实提示；设置保存后仅在
+连接确实改变时替换客户端。退出账号销毁旧会话并返回登录窗口。
 """
 
 from __future__ import annotations
 
 import sys
+from pathlib import Path
 from urllib.parse import urlsplit
 
-from PySide6.QtCore import QSettings
-from PySide6.QtWidgets import QApplication, QDialog
+from PySide6.QtCore import QSettings, QStandardPaths
+from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
 
 from translation_assistant.analysis_service import AnalysisService
 from translation_assistant.errors import ConfigurationError
@@ -20,7 +20,8 @@ from translation_assistant.model_client import HttpModelClient, ModelClient
 from translation_assistant.settings import Settings
 from translation_assistant.ui.main_window import MainWindow
 from translation_assistant.ui.settings_dialog import SettingsDialog
-from translation_assistant.ui.task_runner import TaskCoordinator
+from translation_assistant.accounts import AccountError, AccountStore
+from translation_assistant.user_session import DesktopController
 
 
 class _NotConfiguredClient:
@@ -72,10 +73,20 @@ def _model_configuration_key(settings: Settings) -> tuple:
     return endpoint, settings.model, settings.api_key, settings.timeout
 
 
-def _open_settings(qsettings: QSettings, service: AnalysisService, window: MainWindow) -> None:
+def _open_settings(qsettings: QSettings, service: AnalysisService, window: MainWindow, *,
+                   history_store=None, summary_client_factory=None, user_name=None) -> bool:
     """应用统一设置；外观保存不会替换客户端或中断已有翻译。"""
     previous = load_settings(qsettings)
-    dialog = SettingsDialog(qsettings, window)
+    logout = False
+    if history_store is None and user_name is None:
+        dialog = SettingsDialog(qsettings, window)
+    else:
+        dialog = SettingsDialog(qsettings, window, history_store=history_store,
+                                summary_client_factory=summary_client_factory, user_name=user_name)
+        def request_logout():
+            nonlocal logout
+            logout = True
+        dialog.logout_requested.connect(request_logout)
     try:
         if dialog.exec() == QDialog.Accepted:
             settings = load_settings(qsettings)
@@ -88,23 +99,25 @@ def _open_settings(qsettings: QSettings, service: AnalysisService, window: MainW
         # Release temporary modal widgets while the Qt application is alive.
         # Parent ownership otherwise keeps every closed dialog until shutdown.
         dialog.deleteLater()
+    return logout
 
 
 def main() -> int:
     app = QApplication.instance() or QApplication(sys.argv)
-    qsettings = QSettings("translation-assistant", "settings")
-    settings = load_settings(qsettings)
-    client, complete = build_client(settings)
-
-    service = AnalysisService(client)
-    coordinator = TaskCoordinator(service)
-
-    window = MainWindow(qsettings=qsettings)
-    window.attach_coordinator(coordinator)
-    window.set_config_complete(complete)
-    window.settings_requested.connect(lambda: _open_settings(qsettings, service, window))
-
-    window.show()
+    app.setApplicationName("translation-assistant")
+    app.setQuitOnLastWindowClosed(False)
+    root = Path(QStandardPaths.writableLocation(QStandardPaths.AppLocalDataLocation)) / "local-accounts"
+    try:
+        accounts = AccountStore(root)
+    except AccountError as exc:
+        QMessageBox.critical(None, "无法打开本机账号", str(exc))
+        return 1
+    controller = DesktopController(
+        accounts, client_builder=build_client, settings_opener=_open_settings,
+        legacy=QSettings("translation-assistant", "settings"),
+    )
+    controller.show_login()
+    app.aboutToQuit.connect(controller.shutdown)
     return app.exec()
 
 

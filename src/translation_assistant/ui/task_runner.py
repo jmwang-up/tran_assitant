@@ -65,6 +65,8 @@ class TaskCoordinator(QObject):
     """任务协调器：管理工作线程、状态、重试与请求身份检查。"""
 
     snapshot_changed = Signal(object)  # TaskSnapshot
+    translation_completed = Signal(object)  # accepted TranslationResult only
+    analysis_completed = Signal(object)  # accepted AnalysisResult only
     translation_preview = Signal(str, str)
     follow_up_started = Signal(object)  # RequestToken
     follow_up_finished = Signal(object, str)  # RequestToken, answer
@@ -338,6 +340,7 @@ class TaskCoordinator(QObject):
         if token.stage == "translation":
             translation = payload
             self._translation = translation
+            self.translation_completed.emit(translation)
             self._error_code = None
             self._error_message = None
             if not self._grammar_enabled:
@@ -358,6 +361,7 @@ class TaskCoordinator(QObject):
             self._spawn(analysis_token, lambda: self._service.analyze(translation))
         else:  # analysis
             self._analysis = payload
+            self.analysis_completed.emit(payload)
             self._error_code = None
             self._error_message = None
             self._phase = "ready"

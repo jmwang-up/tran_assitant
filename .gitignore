@@ -16,6 +16,13 @@ htmlcov/
 # SDD scratch workspace (self-ignoring, kept out of git)
 .superpowers/
 
+# Local account/history data and temporary agent reports
+*.sqlite3
+*.sqlite3-journal
+*.sqlite3-wal
+*.sqlite3-shm
+work/*-report.md
+
 # OS
 .DS_Store
 Thumbs.db

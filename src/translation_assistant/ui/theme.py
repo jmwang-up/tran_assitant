@@ -8,7 +8,7 @@ def stylesheet(font_px: int, font_family: str = "") -> str:
     QMainWindow, QDialog, QWidget#app-background {{ background: #f4f6fa; color: #1e293b; }}
     QWidget {{ font-family: {families}; }}
     QLabel, QPlainTextEdit, QLineEdit, QTextEdit, QToolButton,
-    QPushButton, QCheckBox, QComboBox, QListWidget {{ font-size: {font_px}px; color: #1e293b; }}
+    QPushButton, QCheckBox, QComboBox, QDateEdit, QListWidget {{ font-size: {font_px}px; color: #1e293b; }}
     QLabel {{ background: transparent; }}
     QLabel#brand-title {{ font-size: 19px; font-weight: 600; }}
     QLabel#brand-subtitle, QLabel#source-hint, QLabel#character-count {{ color: #64748b; font-size: 12px; }}
@@ -31,6 +31,7 @@ def stylesheet(font_px: int, font_family: str = "") -> str:
     QPushButton#submit-button:hover {{ background: #1d4ed8; }}
     QPushButton#source-clear, QPushButton#source-paste {{ padding: 5px 10px; }}
     QComboBox {{ background: white; border: 1px solid #dce3ed; border-radius: 6px; padding: 5px 9px; min-width: 46px; }}
+    QDateEdit {{ background: white; border: 1px solid #dce3ed; border-radius: 6px; padding: 5px 7px; }}
     QComboBox QAbstractItemView {{ background: white; color: #1e293b; selection-background-color: #e6efff; selection-color: #1e3a8a; }}
     QCheckBox {{ spacing: 7px; padding: 4px; }}
     QGroupBox {{ background: white; color: #334155; border: 1px solid #dfe5ee; border-radius: 9px; margin-top: 12px; padding: 0; }}
@@ -47,6 +48,9 @@ def stylesheet(font_px: int, font_family: str = "") -> str:
     QListWidget#service-list, QListWidget#registered-models-list {{ background: white; border: 1px solid #dfe5ee; border-radius: 8px; padding: 4px; }}
     QListWidget#service-list::item, QListWidget#registered-models-list::item {{ padding: 10px 8px; margin: 2px; border-radius: 5px; }}
     QListWidget#registered-models-list::item {{ padding: 7px 8px; margin: 1px 2px; }}
+    QListWidget#history-entries, QListWidget#history-reports {{ background: white; border: 1px solid #dfe5ee; border-radius: 8px; padding: 4px; outline: 0; }}
+    QListWidget#history-entries::item, QListWidget#history-reports::item {{ padding: 9px 7px; margin: 1px; border-radius: 5px; }}
+    QListWidget#history-entries::item:selected, QListWidget#history-reports::item:selected {{ background: #e6efff; color: #1e40af; }}
     QListWidget#service-list::item:selected, QListWidget#registered-models-list::item:selected {{ background: #e6efff; color: #1e40af; }}
     QToolButton#settings-section-toggle {{ text-align: left; background: white; border-color: #dfe5ee; font-weight: 600; padding: 11px 12px; }}
     QWidget#settings-section-content {{ background: white; border-radius: 7px; }}

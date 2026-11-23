@@ -391,6 +391,9 @@ class _FakeCoordinator:
     def set_grammar_enabled(self, enabled):
         self.grammar_enabled = enabled
 
+    def shutdown(self):
+        pass
+
 
 def test_grammar_toggle_off_hides_sections_without_new_snapshot(qtbot):
     """关掉语法开关时应立刻按当前快照重渲染隐藏词汇/追问，无需新快照。"""

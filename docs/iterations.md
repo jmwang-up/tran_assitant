@@ -6,6 +6,8 @@
 
 此前三轮已经完成但尚未提交，本次按最终相互依赖的实现统一归档，不虚构此前的独立提交。
 
+**本地提交：** `84314e9` — `feat: redesign reading UI and add multi-service model settings`。
+
 **用户需求：** 整理翻译界面；改善静态等待；集中全部设置；配置 URL 与 Token 后检测模型；设置分类折叠；注册多个服务和模型，并选用其中一个。
 
 **实际改动：**
@@ -22,3 +24,29 @@
 **详细记录：** [验收记录第九至十一节](acceptance.md)、[流式反馈计划](superpowers/plans/2026-11-23-ui-refresh-and-streaming.md)、[统一设置计划](superpowers/plans/2026-11-23-unified-settings.md)、[多模型注册计划](superpowers/plans/2026-11-23-settings-navigation-model-registry.md)。实际 Qt 示例截图位于 `work/screenshots/`。
 
 **限制：** 验证使用离线适配器及 Linux Qt；真实供应商、Windows 实机缩放与 PyInstaller 交付仍需对应环境验收。
+
+## 2026-11-23：本机账号、翻译记录与智能总结（第六轮）
+
+**用户需求：** 查看今天及其他日期的翻译，记录由用户决定何时删除；在设置中增加与外观平级的历史记录页，并支持按日、月、年或自选日期确认后生成 AI 报告；增加本机注册登录，每个账号拥有独立的所有配置。每轮完成需记录并做本地 Git 提交。
+
+**本地提交说明：** `feat: add local accounts, translation history and AI reports`（本节随实现一起提交，具体哈希见 Git 历史及交付回复）。
+
+**实际改动：**
+
+- 本机注册、登录、退出和切换账号；密码使用随机盐与 PBKDF2-HMAC-SHA256（600000 次）派生摘要。每个账号的模型服务、激活模型、外观、语法偏好、记录和报告保存于独立 UUID 目录。
+- 首个注册账号幂等继承一次旧全局设置，其余账号从空配置开始；个人设置禁止全局回退，清空或删除个人配置后不会重新继承旧 Token。
+- 设置增加“历史记录”与“账号”。历史默认今天，支持本月、今年、全部、自选日期和刷新；选择后查看完整原文、中文译文与已有语法词汇。
+- 正式译文通过校验且请求仍有效时保存一次，语法完成后更新同条记录。预览、失败、停止和退出账号后的迟到结果不会保存；语法回写不恢复已删除记录。
+- 多选删除和当前范围删除都显示数量并确认，无自动过期或清理。已有报告独立保留，可单独重看、复制及手动删除，历史操作立即生效的行为在界面说明。
+- 智能总结先确认日/月/年/自选范围、记录数、当前已保存模型及发送内容；冻结预览快照。记录在确认期间新增或改变，不会悄悄扩大发送材料。
+- 长内容按材料预算分段归纳和分层合并，不静默截断；显示进度与耗时，可停止。每次请求前后及写报告前检查取消，关闭或退出账号后不继续后续请求、不保存迟到报告。
+- 设置写盘失败时保留窗口并提示，恢复已生效配置；损坏账号摘要转换为可读错误。关闭主窗口或退出会话同时关闭设置与嵌套总结弹窗。
+- 更新 README、原设计/规格的迭代入口和执行计划；忽略 SQLite 用户数据及临时协作报告。
+
+**验证：** `QT_QPA_PLATFORM=offscreen XDG_CONFIG_HOME=/tmp/tran-final-verified .venv/bin/python -m pytest -q -p no:cacheprovider`，**394 passed，退出码 0**；`git diff --check` 通过。共新增 64 项测试，另更新已有窗口替身以覆盖关闭生命周期。独立终审的规格与代码质量均通过，无 Critical / Important 遗留。
+
+**实际窗口：** 用示例数据检查正常尺寸与 760×480；12/14/16/18px 下历史操作和设置保存按钮均在窗口内可访问。截图为 `work/screenshots/settings-history.png`、`settings-history-narrow.png`、`summary-range.png`、`summary-report.png`、`local-account-register.png`。
+
+**限制：** 本机账号不提供跨设备同步或密码找回，数据文件未做磁盘加密。总结的语言质量和供应商兼容性未通过真实 API 验收；Windows 实机、缩放与 PyInstaller 交付仍待对应环境验证。大量历史/报告目前按范围一次性加载，分页或延迟读取可在后续迭代优化。
+
+**详细记录：** [第六轮执行计划](superpowers/plans/2026-11-23-local-accounts-history-summary.md)、[验收记录](acceptance.md)。
