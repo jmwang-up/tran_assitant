@@ -211,6 +211,10 @@ class ResultView(QWidget):
 
         translation = snapshot.translation
         analysis = snapshot.analysis
+        # 首屏占位只在既无译文、也无错误时显示；失败时直接呈现错误，避免占位压在错误上方。
+        self.placeholder_label.setVisible(
+            translation is None and snapshot.error_message is None
+        )
         # 语法开关是展示的权威：关闭时即便已有解析，也不展示语法/词汇/追问。
         grammar_active = self._grammar_enabled and analysis is not None
 
@@ -221,14 +225,14 @@ class ResultView(QWidget):
         self._followup_section.setVisible(grammar_active)
 
         if translation is not None:
-            self.placeholder_label.hide()
             self.translation_label.setText(render_translation(translation))
             self._current_sentences = {
                 sentence.id: sentence.source for sentence in translation.sentences
             }
             notes = translation.notes
             if notes:
-                self.notes_label.setText("；".join(notes))
+                # 备注各占一行，避免以“；”拼接后与句末标点重复。
+                self.notes_label.setText("\n".join(notes))
                 self.notes_label.show()
             else:
                 self.notes_label.hide()

@@ -311,7 +311,9 @@ def test_config_incomplete_shows_hint(qtbot):
     window.show()
     window.set_config_complete(False)
     assert window.config_hint.isVisible()
-    assert window.grammar_checkbox.toolTip() != ""
+    # 提示与开关气泡都应说明翻译本身也需要配置，而非仅语法/追问。
+    assert "翻译" in window.config_hint.text()
+    assert "翻译" in window.grammar_checkbox.toolTip()
     window.set_config_complete(True)
     assert window.config_hint.isHidden()
     assert window.grammar_checkbox.toolTip() == ""
@@ -378,6 +380,32 @@ def test_grammar_off_hides_sections_even_with_analysis(qtbot):
     assert not window.result_view._followup_section.isVisible()
 
 
+class _FakeCoordinator:
+    """仅暴露快照与语法开关的最小协调器替身，用于验证开关即刻重渲染。"""
+
+    def __init__(self, snapshot):
+        self.snapshot = snapshot
+        self.grammar_enabled = False
+
+    def set_grammar_enabled(self, enabled):
+        self.grammar_enabled = enabled
+
+
+def test_grammar_toggle_off_hides_sections_without_new_snapshot(qtbot):
+    """关掉语法开关时应立刻按当前快照重渲染隐藏词汇/追问，无需新快照。"""
+    window = MainWindow()
+    qtbot.addWidget(window)
+    window._coordinator = _FakeCoordinator(_single_snapshot())
+    window.result_view.set_grammar_enabled(True)
+    window.render(_single_snapshot())
+    window.show()
+    assert window.result_view._vocabulary_section.isVisible()
+    assert window.result_view._followup_section.isVisible()
+    window._on_grammar_toggled(False)
+    assert not window.result_view._vocabulary_section.isVisible()
+    assert not window.result_view._followup_section.isVisible()
+
+
 def test_empty_vocabulary_hides_section(qtbot):
     """解析无词汇条目时隐藏关键词汇区域，避免只有标题的空区域。"""
     window = MainWindow()
@@ -410,6 +438,17 @@ def test_empty_notes_hidden(qtbot):
     assert view.notes_label.isHidden()
 
 
+def test_notes_rendered_on_separate_lines(qtbot):
+    """多条备注各占一行，避免以“；”拼接后与句末标点重复。"""
+    view = ResultView()
+    qtbot.addWidget(view)
+    view.show()
+    view.render(_snapshot_with_notes(["第一句看到。", "第二条说明。"]))
+    text = view.notes_label.text()
+    assert "第一句看到。\n第二条说明。" == text
+    assert "。；" not in text
+
+
 def test_placeholder_visible_until_translation(qtbot):
     view = ResultView()
     qtbot.addWidget(view)
@@ -417,6 +456,34 @@ def test_placeholder_visible_until_translation(qtbot):
     assert view.placeholder_label.isVisible()
     view.render(_single_snapshot())
     assert view.placeholder_label.isHidden()
+
+
+def test_placeholder_hidden_on_translation_failure(qtbot):
+    """翻译失败时应展示错误而不再显示首屏占位。"""
+    view = ResultView()
+    qtbot.addWidget(view)
+    view.show()
+    view.render(_translation_failed_snapshot())
+    assert view.placeholder_label.isHidden()
+
+
+def test_placeholder_returns_for_idle_snapshot(qtbot):
+    """回到无译文、无错误的空闲快照时重新显示占位。"""
+    view = ResultView()
+    qtbot.addWidget(view)
+    view.show()
+    view.render(_translation_failed_snapshot())
+    idle = TaskSnapshot(
+        task_id="",
+        phase="idle",
+        source="",
+        translation=None,
+        analysis=None,
+        error_code=None,
+        error_message=None,
+    )
+    view.render(idle)
+    assert view.placeholder_label.isVisible()
 
 
 # ---------------------------------------------------------------------------

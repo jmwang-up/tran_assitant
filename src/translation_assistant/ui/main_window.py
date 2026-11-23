@@ -114,7 +114,7 @@ class MainWindow(QMainWindow):
 
         # 未配置模型服务时的可见提示；配置完成后隐藏。
         self.config_hint = QLabel(
-            "尚未配置模型服务，请点击右上角“设置”接入后使用语法讲解与追问。"
+            "尚未配置模型服务，点击右上角“设置”接入后即可翻译并使用语法讲解与追问。"
         )
         self.config_hint.setObjectName("config-hint")
         self.config_hint.setWordWrap(True)
@@ -195,7 +195,7 @@ class MainWindow(QMainWindow):
         else:
             self.grammar_checkbox.setChecked(False)
             self.grammar_checkbox.setToolTip(
-                "尚未配置模型服务，配置后才能使用语法讲解与追问。"
+                "尚未配置模型服务，配置后才能翻译并使用语法讲解与追问。"
             )
             self.config_hint.show()
 
@@ -204,6 +204,9 @@ class MainWindow(QMainWindow):
         if self._coordinator is not None:
             self._coordinator.set_grammar_enabled(checked)
         self.result_view.set_grammar_enabled(checked)
+        # 展示逻辑在 ResultView.render 内；关闭开关时按当前快照重渲染，立刻隐藏语法/词汇/追问。
+        if self._coordinator is not None:
+            self.result_view.render(self._coordinator.snapshot)
         self._qsettings.setValue("grammar_enabled", checked)
 
     def apply_font_size(self, key: str) -> None:
