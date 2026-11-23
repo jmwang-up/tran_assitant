@@ -201,7 +201,7 @@ def test_question_requested_emitted(qtbot):
     qtbot.addWidget(window)
     window.render(_single_snapshot())
     window.show()
-    window.result_view.question_input.setText("为什么用过去时？")
+    window.result_view.question_input.setPlainText("为什么用过去时？")
     with qtbot.waitSignal(window.question_requested) as blocker:
         window.result_view.question_button.click()
     assert blocker.args == ["为什么用过去时？"]

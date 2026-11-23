@@ -10,8 +10,8 @@ from __future__ import annotations
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QLabel,
-    QLineEdit,
     QPushButton,
+    QTextEdit,
     QToolButton,
     QVBoxLayout,
     QWidget,
@@ -138,7 +138,8 @@ class ResultView(QWidget):
         self.discussed_sentence_label.setTextFormat(Qt.PlainText)
         self.discussed_sentence_label.setWordWrap(True)
         followup_layout.addWidget(self.discussed_sentence_label)
-        self.question_input = QLineEdit()
+        self.question_input = QTextEdit()
+        self.question_input.setFixedHeight(60)
         self.question_input.setPlaceholderText("针对当前句子提问…")
         followup_layout.addWidget(self.question_input)
         self.question_button = QPushButton("提问")
@@ -253,7 +254,7 @@ class ResultView(QWidget):
         self.answer_label.setText(f"回答失败：{error_message}")
 
     def _on_question_submit(self) -> None:
-        question = self.question_input.text()
+        question = self.question_input.toPlainText()
         if not question.strip():
             return
         self.question_requested.emit(question)
