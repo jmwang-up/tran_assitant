@@ -116,12 +116,12 @@ def test_complete_maps_connection_error():
 
 
 def test_complete_maps_timeout():
-    transport = FakeTransport(error=TimeoutError("请求超时"))
-    client = HttpModelClient(
-        "https://api.example.com/v1", "test-model", "test-key", transport=transport
-    )
-    with pytest.raises(ModelRequestError):
+    transport = FakeTransport(error=TimeoutError("the read operation timed out"))
+    client = HttpModelClient("https://api.example.com/v1", "test-model", "test-key", transport=transport)
+    with pytest.raises(ModelRequestError) as exc_info:
         client.complete("系统提示", {"source": "One."})
+    assert "超时" in str(exc_info.value)
+    assert "设置" in str(exc_info.value)
 
 
 # ---------------------------------------------------------------------------
