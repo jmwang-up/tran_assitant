@@ -124,6 +124,28 @@ def _ready_snapshot_without_analysis():
     )
 
 
+def _snapshot_with_notes(notes):
+    payload = {
+        "sentences": [{"source": S.A01_SOURCE, "translation": "会议因大雨而推迟了。"}],
+        "notes": notes,
+    }
+    translation = parse_translation("task-notes", S.A01_SOURCE, payload)
+    return TaskSnapshot(
+        task_id="task-notes",
+        phase="ready",
+        source=S.A01_SOURCE,
+        translation=translation,
+        analysis=None,
+        error_code=None,
+        error_message=None,
+    )
+
+
+def _enable_grammar(window):
+    """通过窗口开关开启语法，使结果视图展示语法区域并允许选句。"""
+    window.grammar_checkbox.setChecked(True)
+
+
 # ---------------------------------------------------------------------------
 # 输入提交与空白输入
 # ---------------------------------------------------------------------------
@@ -171,6 +193,7 @@ def test_result_view_shows_three_parts_in_order(qtbot):
 def test_single_sentence_grammar_expanded_by_default(qtbot):
     window = MainWindow()
     qtbot.addWidget(window)
+    _enable_grammar(window)
     window.render(_single_snapshot())
     window.show()
     detail = window.findChild(QWidget, "sentence-detail-s001")
@@ -181,6 +204,7 @@ def test_single_sentence_grammar_expanded_by_default(qtbot):
 def test_paragraph_sentences_selectable(qtbot):
     window = MainWindow()
     qtbot.addWidget(window)
+    _enable_grammar(window)
     window.render(_two_paragraph_snapshot())
     window.show()
     header = window.findChild(QToolButton, "sentence-header-s002")
@@ -193,6 +217,7 @@ def test_paragraph_sentences_selectable(qtbot):
 def test_followup_area_shows_selected_sentence(qtbot):
     window = MainWindow()
     qtbot.addWidget(window)
+    _enable_grammar(window)
     window.render(_two_paragraph_snapshot())
     window.show()
     header = window.findChild(QToolButton, "sentence-header-s002")
@@ -203,12 +228,28 @@ def test_followup_area_shows_selected_sentence(qtbot):
 def test_question_requested_emitted(qtbot):
     window = MainWindow()
     qtbot.addWidget(window)
+    _enable_grammar(window)
     window.render(_single_snapshot())
     window.show()
+    window.findChild(QToolButton, "sentence-header-s001").click()
     window.result_view.question_input.setPlainText("为什么用过去时？")
     with qtbot.waitSignal(window.question_requested) as blocker:
         window.result_view.question_button.click()
     assert blocker.args == ["为什么用过去时？"]
+
+
+def test_question_button_disabled_until_sentence_selected(qtbot):
+    """未选句时提问按钮不可用，选句后才启用，避免静默无效点击。"""
+    window = MainWindow()
+    qtbot.addWidget(window)
+    view = window.result_view
+    assert not view.question_button.isEnabled()
+    _enable_grammar(window)
+    window.render(_single_snapshot())
+    window.show()
+    assert not view.question_button.isEnabled()
+    window.findChild(QToolButton, "sentence-header-s001").click()
+    assert view.question_button.isEnabled()
 
 
 def test_special_characters_rendered_as_plain_text(qtbot):
@@ -263,6 +304,27 @@ def test_config_incomplete_disables_grammar_toggle(qtbot):
     assert window.grammar_checkbox.isEnabled()
 
 
+def test_config_incomplete_shows_hint(qtbot):
+    """未配置模型服务时显示明确提示，配置完成后隐藏并清空开关提示。"""
+    window = MainWindow()
+    qtbot.addWidget(window)
+    window.show()
+    window.set_config_complete(False)
+    assert window.config_hint.isVisible()
+    assert window.grammar_checkbox.toolTip() != ""
+    window.set_config_complete(True)
+    assert window.config_hint.isHidden()
+    assert window.grammar_checkbox.toolTip() == ""
+
+
+def test_ready_without_analysis_status_honest(qtbot):
+    """语法关闭时只出译文，状态应说明仅中文译文而非笼统的“完成”。"""
+    window = MainWindow()
+    qtbot.addWidget(window)
+    window.render(_ready_snapshot_without_analysis())
+    assert "仅中文译文" in window.status_label.text()
+
+
 def test_grammar_toggle_forwards_to_coordinator(qtbot):
     window = MainWindow()
     coordinator = TaskCoordinator(AnalysisService(RecordingClient([])))
@@ -295,10 +357,66 @@ def test_grammar_off_hides_vocabulary_and_followup(qtbot):
 def test_analysis_present_shows_vocabulary_and_followup(qtbot):
     window = MainWindow()
     qtbot.addWidget(window)
+    _enable_grammar(window)
     window.render(_single_snapshot())
     window.show()
     assert window.result_view._vocabulary_section.isVisible()
     assert window.result_view._followup_section.isVisible()
+
+
+def test_grammar_off_hides_sections_even_with_analysis(qtbot):
+    """结果已含解析时关闭语法开关，也应立即隐藏词汇与追问区域。"""
+    window = MainWindow()
+    qtbot.addWidget(window)
+    _enable_grammar(window)
+    window.show()
+    window.render(_single_snapshot())
+    assert window.result_view._vocabulary_section.isVisible()
+    window.grammar_checkbox.setChecked(False)
+    window.render(_single_snapshot())
+    assert not window.result_view._vocabulary_section.isVisible()
+    assert not window.result_view._followup_section.isVisible()
+
+
+def test_empty_vocabulary_hides_section(qtbot):
+    """解析无词汇条目时隐藏关键词汇区域，避免只有标题的空区域。"""
+    window = MainWindow()
+    qtbot.addWidget(window)
+    _enable_grammar(window)
+    window.show()
+    window.render(_special_chars_snapshot())  # 该样例解析的 vocabulary 为空
+    assert not window.result_view._vocabulary_section.isVisible()
+
+
+# ---------------------------------------------------------------------------
+# 译文备注与首屏占位
+# ---------------------------------------------------------------------------
+
+
+def test_translation_notes_rendered(qtbot):
+    view = ResultView()
+    qtbot.addWidget(view)
+    view.show()
+    view.render(_snapshot_with_notes(["bank 在此处指河岸。"]))
+    assert "bank 在此处指河岸。" in view.notes_label.text()
+    assert view.notes_label.isVisible()
+
+
+def test_empty_notes_hidden(qtbot):
+    view = ResultView()
+    qtbot.addWidget(view)
+    view.show()
+    view.render(_ready_snapshot_without_analysis())  # notes 为空
+    assert view.notes_label.isHidden()
+
+
+def test_placeholder_visible_until_translation(qtbot):
+    view = ResultView()
+    qtbot.addWidget(view)
+    view.show()
+    assert view.placeholder_label.isVisible()
+    view.render(_single_snapshot())
+    assert view.placeholder_label.isHidden()
 
 
 # ---------------------------------------------------------------------------

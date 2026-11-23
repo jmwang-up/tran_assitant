@@ -101,7 +101,7 @@ class MainWindow(QMainWindow):
         self.input_box = _PasteAwarePlainTextEdit()
         self.input_box.setPlaceholderText("粘贴一句或一段英文，保留段落结构…")
         self.input_box.pasted.connect(self._on_submit)
-        self.submit_button = QPushButton("翻译并解析")
+        self.submit_button = QPushButton("翻译")
         self.submit_button.setObjectName("submit-button")
         self.submit_button.clicked.connect(self._on_submit)
         input_row.addWidget(self.input_box, 1)
@@ -111,6 +111,16 @@ class MainWindow(QMainWindow):
         self.status_label = QLabel("就绪")
         self.status_label.setObjectName("status-label")
         layout.addWidget(self.status_label)
+
+        # 未配置模型服务时的可见提示；配置完成后隐藏。
+        self.config_hint = QLabel(
+            "尚未配置模型服务，请点击右上角“设置”接入后使用语法讲解与追问。"
+        )
+        self.config_hint.setObjectName("config-hint")
+        self.config_hint.setWordWrap(True)
+        self.config_hint.setStyleSheet("color: #b3541f;")
+        self.config_hint.hide()
+        layout.addWidget(self.config_hint)
 
         self.sample_badge = QLabel("示例模式")
         self.sample_badge.setObjectName("sample-badge")
@@ -174,10 +184,20 @@ class MainWindow(QMainWindow):
             self.sample_badge.hide()
 
     def set_config_complete(self, complete: bool) -> None:
-        """配置就绪状态：不完整时禁用语法开关并同步关闭，就绪时恢复可用。"""
+        """配置就绪状态：不完整时禁用语法开关并同步关闭，给出可见提示。
+
+        就绪时恢复开关并清空提示，保证首次运行缺少配置时用户知道去“设置”接入。
+        """
         self.grammar_checkbox.setEnabled(complete)
-        if not complete:
+        if complete:
+            self.grammar_checkbox.setToolTip("")
+            self.config_hint.hide()
+        else:
             self.grammar_checkbox.setChecked(False)
+            self.grammar_checkbox.setToolTip(
+                "尚未配置模型服务，配置后才能使用语法讲解与追问。"
+            )
+            self.config_hint.show()
 
     def _on_grammar_toggled(self, checked: bool) -> None:
         """把语法开关同步到协调器与结果视图，并持久化到 QSettings。"""
@@ -216,7 +236,11 @@ class MainWindow(QMainWindow):
         self._on_grammar_toggled(self.grammar_checkbox.isChecked())
 
     def _update_status(self, snapshot: TaskSnapshot) -> None:
-        phase_text = _PHASE_TEXT.get(snapshot.phase, snapshot.phase)
+        # 语法关闭时只有译文，状态如实说明“仅中文译文”，不再笼统地说“完成”。
+        if snapshot.phase == "ready" and snapshot.analysis is None:
+            phase_text = "翻译完成（仅中文译文）"
+        else:
+            phase_text = _PHASE_TEXT.get(snapshot.phase, snapshot.phase)
         if snapshot.error_message:
             self.status_label.setText(f"{phase_text}：{snapshot.error_message}")
         else:

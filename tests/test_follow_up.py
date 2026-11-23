@@ -174,6 +174,7 @@ def test_follow_up_failure_shows_error_and_keeps_question(qtbot, app_env):
 def test_blank_question_not_sent(qtbot, app_env):
     window, coordinator, client = app_env
     _ready(qtbot, coordinator, client)
+    _select(window, "s001")
     window.result_view.question_input.setPlainText("   ")
     with qtbot.assertNotEmitted(coordinator.follow_up_started):
         window.result_view.question_button.click()

@@ -57,6 +57,18 @@ def test_validate_raises_when_api_key_missing():
         settings.validate()
 
 
+def test_validate_message_uses_chinese_labels_only():
+    """缺失提示不泄露 base_url/model/api_key 等内部字段名。"""
+    settings = Settings("", "", "")
+    with pytest.raises(ConfigurationError) as excinfo:
+        settings.validate()
+    message = str(excinfo.value)
+    for label in ("服务地址", "模型名", "API 密钥"):
+        assert label in message
+    for internal in ("base_url", "model", "api_key"):
+        assert internal not in message
+
+
 def test_load_from_qsettings():
     from PySide6.QtCore import QSettings
     qs = QSettings("translation-assistant", "test")

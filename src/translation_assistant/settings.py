@@ -75,10 +75,10 @@ class Settings:
         """检查必需项，缺失时抛出 ``ConfigurationError``。"""
         missing: list[str] = []
         if not self.base_url:
-            missing.append("服务地址 (base_url)")
+            missing.append("服务地址")
         if not self.model:
-            missing.append("模型名 (model)")
+            missing.append("模型名")
         if not self.api_key:
-            missing.append("API 密钥 (api_key)")
+            missing.append("API 密钥")
         if missing:
             raise ConfigurationError("缺少模型服务配置：" + "、".join(missing))

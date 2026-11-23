@@ -106,6 +106,16 @@ class ResultView(QWidget):
         self._layout = QVBoxLayout(self)
         self._layout.setContentsMargins(0, 0, 0, 0)
 
+        # 首屏占位：还没有译文时说明这里将出现什么，避免四个空标题的开场。
+        self.placeholder_label = QLabel(
+            "粘贴英文后，这里会显示中文译文、语法讲解与关键词汇。"
+        )
+        self.placeholder_label.setObjectName("placeholder-label")
+        self.placeholder_label.setTextFormat(Qt.PlainText)
+        self.placeholder_label.setWordWrap(True)
+        self.placeholder_label.setStyleSheet("color: #888;")
+        self._layout.addWidget(self.placeholder_label)
+
         self._translation_section, translation_layout = self._make_section(
             "translation-section", "中文译文"
         )
@@ -113,6 +123,14 @@ class ResultView(QWidget):
         self.translation_label.setTextFormat(Qt.PlainText)
         self.translation_label.setWordWrap(True)
         translation_layout.addWidget(self.translation_label)
+        # 模型返回的备注（歧义说明、样例免责等）：有内容时展示，否则隐藏。
+        self.notes_label = QLabel("")
+        self.notes_label.setObjectName("notes-label")
+        self.notes_label.setTextFormat(Qt.PlainText)
+        self.notes_label.setWordWrap(True)
+        self.notes_label.setStyleSheet("color: #777;")
+        self.notes_label.hide()
+        translation_layout.addWidget(self.notes_label)
         self._layout.addWidget(self._translation_section)
 
         self._grammar_section, grammar_layout = self._make_section(
@@ -143,6 +161,8 @@ class ResultView(QWidget):
         self.question_input.setPlaceholderText("针对当前句子提问…")
         followup_layout.addWidget(self.question_input)
         self.question_button = QPushButton("提问")
+        # 只有选中具体句子后才允许提问，避免无选句时的静默无效点击。
+        self.question_button.setEnabled(False)
         self.question_button.clicked.connect(self._on_question_submit)
         followup_layout.addWidget(self.question_button)
         self.answer_label = QLabel("")
@@ -186,20 +206,33 @@ class ResultView(QWidget):
         self.answer_label.setText("")
         self._current_sentences = {}
         self._follow_up_sentence_id = None
+        # 新快照尚无选句，提问按钮回到不可用状态。
+        self.question_button.setEnabled(False)
 
         translation = snapshot.translation
         analysis = snapshot.analysis
+        # 语法开关是展示的权威：关闭时即便已有解析，也不展示语法/词汇/追问。
+        grammar_active = self._grammar_enabled and analysis is not None
 
-        # 关键词汇与追问依赖解析结果；无解析时隐藏，避免空区域与不可用交互。
-        self._vocabulary_section.setVisible(analysis is not None)
-        self._followup_section.setVisible(analysis is not None)
+        # 关键词汇与追问依赖语法展示；无条目时一并隐藏，避免只有标题的空区域。
+        self._vocabulary_section.setVisible(
+            self._grammar_enabled and analysis is not None and bool(analysis.vocabulary)
+        )
+        self._followup_section.setVisible(grammar_active)
 
         if translation is not None:
+            self.placeholder_label.hide()
             self.translation_label.setText(render_translation(translation))
             self._current_sentences = {
                 sentence.id: sentence.source for sentence in translation.sentences
             }
-            if analysis is not None:
+            notes = translation.notes
+            if notes:
+                self.notes_label.setText("；".join(notes))
+                self.notes_label.show()
+            else:
+                self.notes_label.hide()
+            if grammar_active:
                 analysis_by_id = {a.sentence_id: a for a in analysis.sentences}
                 is_single = len(translation.sentences) == 1
                 for sentence in translation.sentences:
@@ -220,6 +253,7 @@ class ResultView(QWidget):
                 self._grammar_container.layout().addWidget(note)
         else:
             self.translation_label.setText(snapshot.error_message or "")
+            self.notes_label.hide()
 
         if analysis is not None:
             for entry in analysis.vocabulary:
@@ -235,6 +269,8 @@ class ResultView(QWidget):
         # 切换句子时清空上一句的回答，避免旧回答串入当前区域
         self._follow_up_sentence_id = sentence_id
         self.answer_label.setText("")
+        # 已有明确选句，提问按钮可用。
+        self.question_button.setEnabled(True)
 
     def show_follow_up_waiting(self, token: object) -> None:
         if self._follow_up_sentence_id is None:
