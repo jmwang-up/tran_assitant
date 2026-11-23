@@ -54,7 +54,7 @@ def build_client(settings: Settings) -> tuple[ModelClient, bool]:
 
 def _open_settings(qsettings: QSettings, service: AnalysisService, window: MainWindow) -> None:
     """打开设置对话框；接受后按新配置重建客户端并刷新配置就绪状态。"""
-    dialog = SettingsDialog(qsettings)
+    dialog = SettingsDialog(qsettings, window)
     if dialog.exec() == QDialog.Accepted:
         settings = load_settings(qsettings)
         client, complete = build_client(settings)

@@ -190,6 +190,10 @@ class ResultView(QWidget):
         translation = snapshot.translation
         analysis = snapshot.analysis
 
+        # 关键词汇与追问依赖解析结果；无解析时隐藏，避免空区域与不可用交互。
+        self._vocabulary_section.setVisible(analysis is not None)
+        self._followup_section.setVisible(analysis is not None)
+
         if translation is not None:
             self.translation_label.setText(render_translation(translation))
             self._current_sentences = {
@@ -210,7 +214,7 @@ class ResultView(QWidget):
                 if self._grammar_enabled:
                     note_text = "解析尚未完成，可重试解析"
                 else:
-                    note_text = "语法讲解已关闭，可在工具栏开启"
+                    note_text = "语法讲解、关键词汇与追问需要开启工具栏的“语法讲解”"
                 note = QLabel(note_text)
                 note.setWordWrap(True)
                 self._grammar_container.layout().addWidget(note)

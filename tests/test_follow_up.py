@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 
 import pytest
+from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import QToolButton
 
 from tests.fakes import BlockingClient
@@ -18,6 +19,19 @@ from translation_assistant.errors import ModelRequestError
 from translation_assistant.prompts import FOLLOW_UP_SYSTEM_PROMPT
 from translation_assistant.ui.main_window import MainWindow
 from translation_assistant.ui.task_runner import TaskCoordinator
+
+
+@pytest.fixture(autouse=True)
+def _clean_qsettings():
+    """隔离默认 QSettings，避免本文件的语法开关/字号写入真实存储污染后续测试。"""
+    qs = QSettings("translation-assistant", "settings")
+    qs.remove("grammar_enabled")
+    qs.remove("font_size")
+    qs.sync()
+    yield
+    qs.remove("grammar_enabled")
+    qs.remove("font_size")
+    qs.sync()
 
 
 def _translation_json(source: str, translation: str) -> str:

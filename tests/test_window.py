@@ -23,11 +23,15 @@ from translation_assistant.validation import parse_analysis, parse_translation
 
 @pytest.fixture(autouse=True)
 def _clean_grammar_qsettings():
-    """隔离默认 QSettings，避免语法开关状态在测试间或跨次运行间残留。"""
+    """隔离默认 QSettings，避免语法开关与字号在测试间或跨次运行间残留。"""
     qs = QSettings("translation-assistant", "settings")
     qs.remove("grammar_enabled")
+    qs.remove("font_size")
     qs.sync()
     yield
+    qs.remove("grammar_enabled")
+    qs.remove("font_size")
+    qs.sync()
 
 
 def _ready_snapshot(source, translation_payload, analysis_payload, task_id="task-1"):
@@ -274,7 +278,27 @@ def test_result_view_grammar_off_hint(qtbot):
     view.set_grammar_enabled(False)
     snapshot = _ready_snapshot_without_analysis()  # 仅译文、无解析
     view.render(snapshot)
-    assert "已关闭" in view._grammar_container.layout().itemAt(0).widget().text()
+    note = view._grammar_container.layout().itemAt(0).widget().text()
+    assert "需要开启" in note
+
+
+def test_grammar_off_hides_vocabulary_and_followup(qtbot):
+    """无解析时（语法关闭或解析失败）隐藏关键词汇与追问，避免空区域与不可用交互。"""
+    window = MainWindow()
+    qtbot.addWidget(window)
+    window.render(_ready_snapshot_without_analysis())
+    window.show()
+    assert not window.result_view._vocabulary_section.isVisible()
+    assert not window.result_view._followup_section.isVisible()
+
+
+def test_analysis_present_shows_vocabulary_and_followup(qtbot):
+    window = MainWindow()
+    qtbot.addWidget(window)
+    window.render(_single_snapshot())
+    window.show()
+    assert window.result_view._vocabulary_section.isVisible()
+    assert window.result_view._followup_section.isVisible()
 
 
 # ---------------------------------------------------------------------------
@@ -302,6 +326,20 @@ def test_paste_blank_text_does_not_submit(qtbot):
     with qtbot.assertNotEmitted(window.submit_requested):
         window.input_box.insertFromMimeData(mime)
     assert "请输入英文内容" in window.status_label.text()
+
+
+def test_non_text_paste_does_not_submit_stale_text(qtbot):
+    """图片/文件等非文本粘贴未插入内容时不应触发翻译，避免重译旧文本。"""
+    from PySide6.QtCore import QMimeData
+    window = MainWindow()
+    qtbot.addWidget(window)
+    window.input_box.setPlainText("One. Two.")
+    mime = QMimeData()
+    mime.setData("image/png", b"\x89PNG\r\n")
+    assert not mime.hasText()
+    with qtbot.assertNotEmitted(window.submit_requested):
+        window.input_box.insertFromMimeData(mime)
+    assert window.input_box.toPlainText() == "One. Two."
 
 
 # ---------------------------------------------------------------------------

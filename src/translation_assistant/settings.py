@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 from dataclasses import dataclass
 
@@ -52,6 +53,9 @@ class Settings:
         try:
             timeout = float(timeout_raw) if timeout_raw is not None else DEFAULT_TIMEOUT
         except (TypeError, ValueError):
+            timeout = DEFAULT_TIMEOUT
+        # 非有限数或非正数无意义，回退默认值，避免把非法超时传给网络请求。
+        if not math.isfinite(timeout) or timeout <= 0:
             timeout = DEFAULT_TIMEOUT
         return cls(
             base_url=qsettings.value("base_url") or "",

@@ -215,11 +215,33 @@ class TaskCoordinator(QObject):
         )
 
     def set_grammar_enabled(self, enabled: bool) -> None:
-        """控制翻译成功后是否自动触发语法解析。
+        """控制系统是否开启语法解析。
 
-        仅影响后续翻译完成时的自动解析，不会对已就绪的任务追溯触发解析。
+        开启时若当前任务已就绪但尚无解析（此前因关闭而跳过解析），则对当前译文追溯
+        发起解析，使关闭状态下产生的结果无需重新提交即可获得语法、词汇与追问；关闭时
+        只更新开关，不追溯取消已在进行的解析。
         """
         self._grammar_enabled = bool(enabled)
+        if (
+            not self._grammar_enabled
+            or self._shutdown
+            or self._phase != "ready"
+            or self._analysis is not None
+            or self._translation is None
+        ):
+            return
+        self._analysis_attempt += 1
+        self._phase = "analyzing"
+        self._emit_snapshot()
+        translation = self._translation
+        token = RequestToken(
+            self._task_id,
+            "analysis",
+            self._analysis_attempt,
+            None,
+            self._context_revision,
+        )
+        self._spawn(token, lambda: self._service.analyze(translation))
 
     def shutdown(self) -> None:
         """停止接收新结果；在途响应将被丢弃，工作线程自然收尾。"""

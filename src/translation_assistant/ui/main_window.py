@@ -44,8 +44,10 @@ class _PasteAwarePlainTextEdit(QPlainTextEdit):
     pasted = Signal()
 
     def insertFromMimeData(self, source: QMimeData) -> None:  # noqa: N802 (Qt override)
-        super().insertFromMimeData(source)
-        self.pasted.emit()
+        # 仅在确有文本被插入时触发；图片/文件等非文本粘贴不重译旧文本。
+        if source.hasText():
+            super().insertFromMimeData(source)
+            self.pasted.emit()
 
 
 class MainWindow(QMainWindow):

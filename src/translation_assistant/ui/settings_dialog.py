@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (
 )
 
 from translation_assistant.errors import ConfigurationError
-from translation_assistant.settings import Settings
+from translation_assistant.settings import DEFAULT_TIMEOUT, Settings
 
 
 class SettingsDialog(QDialog):
@@ -89,14 +89,17 @@ class SettingsDialog(QDialog):
             QMessageBox.warning(self, "设置无效", str(exc))
             return
 
-        # 校验超时为正的有限数（拒绝 nan / inf / 非正数）
-        try:
-            timeout = float(timeout_text)
-        except ValueError:
-            timeout = None
-        if timeout is None or not math.isfinite(timeout) or timeout <= 0:
-            QMessageBox.warning(self, "设置无效", "超时时间必须是正数。")
-            return
+        # 超时为可选：清空输入框即使用默认值；否则须为正的有限数（拒绝 nan / inf / 非正数）
+        if not timeout_text:
+            timeout = DEFAULT_TIMEOUT
+        else:
+            try:
+                timeout = float(timeout_text)
+            except ValueError:
+                timeout = None
+            if timeout is None or not math.isfinite(timeout) or timeout <= 0:
+                QMessageBox.warning(self, "设置无效", "超时时间必须是正数。")
+                return
 
         Settings(base_url, model, api_key, timeout).save(self._qsettings)
         self.accept()

@@ -81,3 +81,14 @@ def test_save_to_qsettings():
     assert qs.value("model") == "test-model"
     assert qs.value("api_key") == "test-key"
     assert float(qs.value("timeout")) == 45.0
+
+
+def test_load_clamps_invalid_timeout_to_default():
+    """存储的超时为非有限数或非正数时回退默认，避免把非法值传给网络请求。"""
+    from PySide6.QtCore import QSettings
+    from translation_assistant.settings import DEFAULT_TIMEOUT
+    qs = QSettings("translation-assistant", "test")
+    for bad in ("nan", "inf", "0", "-5", "", "abc"):
+        qs.clear()
+        qs.setValue("timeout", bad)
+        assert Settings.load(qs).timeout == DEFAULT_TIMEOUT

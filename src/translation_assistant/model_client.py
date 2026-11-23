@@ -83,8 +83,11 @@ class HttpModelClient:
             if isinstance(exc.reason, TimeoutError):
                 raise ModelRequestError(_TIMEOUT_MESSAGE) from exc
             raise ModelRequestError(f"连接模型服务失败：{exc.reason}") from exc
-        except (TimeoutError, OSError) as exc:
+        except TimeoutError as exc:
             raise ModelRequestError(_TIMEOUT_MESSAGE) from exc
+        except OSError as exc:
+            # 读取中连接重置/管道中断等也是 OSError，但不是超时，别误导去调大超时。
+            raise ModelRequestError(f"连接模型服务失败或中断：{exc}") from exc
         return self._extract_content(response_text)
 
     @staticmethod
