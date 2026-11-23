@@ -32,6 +32,9 @@ class ModelClient(Protocol):
 # 传输层签名：接收请求地址、请求头、请求体与超时，返回响应文本。
 Transport = Callable[[str, dict[str, str], bytes, float], str]
 
+# 超时类错误的统一文案：明确是超时，并指引用户到设置中调大超时时间。
+_TIMEOUT_MESSAGE = "请求模型服务超时，可在设置中调大超时时间后重试"
+
 
 class HttpModelClient:
     """基于 OpenAI 兼容 Chat Completions HTTP 协议的模型客户端。
@@ -77,9 +80,14 @@ class HttpModelClient:
         except urllib.error.HTTPError as exc:
             raise self._map_http_error(exc) from exc
         except urllib.error.URLError as exc:
+            if isinstance(exc.reason, TimeoutError):
+                raise ModelRequestError(_TIMEOUT_MESSAGE) from exc
             raise ModelRequestError(f"连接模型服务失败：{exc.reason}") from exc
-        except (TimeoutError, OSError) as exc:
-            raise ModelRequestError(f"请求模型服务超时或中断：{exc}") from exc
+        except TimeoutError as exc:
+            raise ModelRequestError(_TIMEOUT_MESSAGE) from exc
+        except OSError as exc:
+            # 读取中连接重置/管道中断等也是 OSError，但不是超时，别误导去调大超时。
+            raise ModelRequestError(f"连接模型服务失败或中断：{exc}") from exc
         return self._extract_content(response_text)
 
     @staticmethod

@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 
 import pytest
+from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import QToolButton
 
 from tests.fakes import BlockingClient
@@ -18,6 +19,19 @@ from translation_assistant.errors import ModelRequestError
 from translation_assistant.prompts import FOLLOW_UP_SYSTEM_PROMPT
 from translation_assistant.ui.main_window import MainWindow
 from translation_assistant.ui.task_runner import TaskCoordinator
+
+
+@pytest.fixture(autouse=True)
+def _clean_qsettings():
+    """隔离默认 QSettings，避免本文件的语法开关/字号写入真实存储污染后续测试。"""
+    qs = QSettings("translation-assistant", "settings")
+    qs.remove("grammar_enabled")
+    qs.remove("font_size")
+    qs.sync()
+    yield
+    qs.remove("grammar_enabled")
+    qs.remove("font_size")
+    qs.sync()
 
 
 def _translation_json(source: str, translation: str) -> str:
@@ -79,6 +93,8 @@ def app_env(client, qtbot):
     coordinator = TaskCoordinator(service)
     window = MainWindow()
     window.attach_coordinator(coordinator)
+    # 追问流程依赖已完成的语法解析，而语法门控默认关闭，故通过窗口开关开启。
+    window.grammar_checkbox.setChecked(True)
     qtbot.addWidget(window)
     yield window, coordinator, client
     coordinator.shutdown()
@@ -124,7 +140,7 @@ def test_follow_up_shows_waiting_then_answer(qtbot, app_env):
     _ready(qtbot, coordinator, client)
     _select(window, "s001")
     client.queue("因为这里用的是过去时。")
-    window.result_view.question_input.setText("为什么用过去时？")
+    window.result_view.question_input.setPlainText("为什么用过去时？")
     with qtbot.waitSignal(coordinator.follow_up_started):
         window.result_view.question_button.click()
     assert "正在回答" in window.result_view.answer_label.text()
@@ -139,7 +155,7 @@ def test_follow_up_failure_shows_error_and_keeps_question(qtbot, app_env):
     _ready(qtbot, coordinator, client)
     _select(window, "s001")
     client.queue(ModelRequestError("追问服务不可用"))
-    window.result_view.question_input.setText("为什么？")
+    window.result_view.question_input.setPlainText("为什么？")
     with qtbot.waitSignal(coordinator.follow_up_started):
         window.result_view.question_button.click()
     qtbot.waitUntil(lambda: client.inflight >= 3)
@@ -147,7 +163,7 @@ def test_follow_up_failure_shows_error_and_keeps_question(qtbot, app_env):
         client.release(2)
     qtbot.waitUntil(lambda: "追问服务不可用" in window.result_view.answer_label.text())
     # 失败保留问题，便于重新提交
-    assert window.result_view.question_input.text() == "为什么？"
+    assert window.result_view.question_input.toPlainText() == "为什么？"
 
 
 # ---------------------------------------------------------------------------
@@ -158,7 +174,8 @@ def test_follow_up_failure_shows_error_and_keeps_question(qtbot, app_env):
 def test_blank_question_not_sent(qtbot, app_env):
     window, coordinator, client = app_env
     _ready(qtbot, coordinator, client)
-    window.result_view.question_input.setText("   ")
+    _select(window, "s001")
+    window.result_view.question_input.setPlainText("   ")
     with qtbot.assertNotEmitted(coordinator.follow_up_started):
         window.result_view.question_button.click()
     assert client.inflight == 2
@@ -170,7 +187,7 @@ def test_per_sentence_history_is_independent(qtbot, app_env):
     _select(window, "s001")
     # 对 s001 追问一次并成功
     client.queue("回答一。")
-    window.result_view.question_input.setText("问一？")
+    window.result_view.question_input.setPlainText("问一？")
     with qtbot.waitSignal(coordinator.follow_up_started):
         window.result_view.question_button.click()
     qtbot.waitUntil(lambda: client.inflight >= 3)
@@ -201,7 +218,7 @@ def test_switching_sentence_clears_answer(qtbot, app_env):
     _ready_two(qtbot, coordinator, client)
     _select(window, "s001")
     client.queue("回答一。")
-    window.result_view.question_input.setText("问一？")
+    window.result_view.question_input.setPlainText("问一？")
     with qtbot.waitSignal(coordinator.follow_up_started):
         window.result_view.question_button.click()
     qtbot.waitUntil(lambda: client.inflight >= 3)
@@ -218,7 +235,7 @@ def test_switching_task_clears_answer(qtbot, app_env):
     _ready(qtbot, coordinator, client)
     _select(window, "s001")
     client.queue("回答。")
-    window.result_view.question_input.setText("为什么？")
+    window.result_view.question_input.setPlainText("为什么？")
     with qtbot.waitSignal(coordinator.follow_up_started):
         window.result_view.question_button.click()
     qtbot.waitUntil(lambda: client.inflight >= 3)
@@ -243,7 +260,7 @@ def test_follow_up_failure_does_not_change_three_parts(qtbot, app_env):
     translation_text = window.result_view.translation_label.text()
     _select(window, "s001")
     client.queue(ModelRequestError("追问失败"))
-    window.result_view.question_input.setText("为什么？")
+    window.result_view.question_input.setPlainText("为什么？")
     with qtbot.waitSignal(coordinator.follow_up_started):
         window.result_view.question_button.click()
     qtbot.waitUntil(lambda: client.inflight >= 3)
@@ -253,3 +270,19 @@ def test_follow_up_failure_does_not_change_three_parts(qtbot, app_env):
     assert window.result_view.translation_label.text() == translation_text
     assert coordinator.snapshot.phase == "ready"
     assert coordinator.snapshot.analysis is not None
+
+
+def test_question_input_accepts_chinese_multiline(qtbot, app_env):
+    from PySide6.QtWidgets import QTextEdit
+    window, coordinator, client = app_env
+    _ready(qtbot, coordinator, client)
+    _select(window, "s001")
+    client.queue("回答。")
+    assert isinstance(window.result_view.question_input, QTextEdit)
+    window.result_view.question_input.setPlainText("为什么用过去时？\n再问一句")
+    with qtbot.waitSignal(coordinator.follow_up_started):
+        window.result_view.question_button.click()
+    qtbot.waitUntil(lambda: client.inflight >= 3)
+    payload = client.calls[-1][1]
+    assert payload["question"] == "为什么用过去时？\n再问一句"
+    client.release(2)

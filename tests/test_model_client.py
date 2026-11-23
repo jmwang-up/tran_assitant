@@ -116,12 +116,47 @@ def test_complete_maps_connection_error():
 
 
 def test_complete_maps_timeout():
-    transport = FakeTransport(error=TimeoutError("请求超时"))
+    transport = FakeTransport(error=TimeoutError("the read operation timed out"))
+    client = HttpModelClient("https://api.example.com/v1", "test-model", "test-key", transport=transport)
+    with pytest.raises(ModelRequestError) as exc_info:
+        client.complete("系统提示", {"source": "One."})
+    assert "超时" in str(exc_info.value)
+    assert "设置" in str(exc_info.value)
+
+
+def test_complete_maps_url_error_with_timeout_reason():
+    transport = FakeTransport(error=urllib.error.URLError(TimeoutError("timed out")))
     client = HttpModelClient(
         "https://api.example.com/v1", "test-model", "test-key", transport=transport
     )
-    with pytest.raises(ModelRequestError):
+    with pytest.raises(ModelRequestError) as exc_info:
         client.complete("系统提示", {"source": "One."})
+    assert "超时" in str(exc_info.value)
+
+
+def test_complete_maps_url_error_with_connection_reason():
+    transport = FakeTransport(
+        error=urllib.error.URLError(ConnectionRefusedError("connection refused"))
+    )
+    client = HttpModelClient(
+        "https://api.example.com/v1", "test-model", "test-key", transport=transport
+    )
+    with pytest.raises(ModelRequestError) as exc_info:
+        client.complete("系统提示", {"source": "One."})
+    assert "连接" in str(exc_info.value)
+    assert "超时" not in str(exc_info.value)
+
+
+def test_complete_maps_bare_oserror_as_connection_not_timeout():
+    """裸 OSError（如读取中连接重置）不是超时，不应误导用户去调大超时。"""
+    transport = FakeTransport(error=ConnectionResetError("reset"))
+    client = HttpModelClient(
+        "https://api.example.com/v1", "test-model", "test-key", transport=transport
+    )
+    with pytest.raises(ModelRequestError) as exc_info:
+        client.complete("系统提示", {"source": "One."})
+    assert "连接" in str(exc_info.value)
+    assert "超时" not in str(exc_info.value)
 
 
 # ---------------------------------------------------------------------------
