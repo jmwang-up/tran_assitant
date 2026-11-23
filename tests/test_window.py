@@ -142,8 +142,9 @@ def _snapshot_with_notes(notes):
 
 
 def _enable_grammar(window):
-    """通过窗口开关开启语法，使结果视图展示语法区域并允许选句。"""
-    window.grammar_checkbox.setChecked(True)
+    """应用设置中的语法偏好，使结果视图展示语法区域并允许选句。"""
+    window._qsettings.setValue("grammar_enabled", True)
+    window.set_config_complete(True)
 
 
 # ---------------------------------------------------------------------------
@@ -289,19 +290,20 @@ def test_retry_analysis_emitted(qtbot):
 # ---------------------------------------------------------------------------
 
 
-def test_grammar_checkbox_default_off(qtbot):
+def test_grammar_preference_default_off(qtbot):
     window = MainWindow()
     qtbot.addWidget(window)
-    assert not window.grammar_checkbox.isChecked()
+    assert not window.grammar_enabled
 
 
-def test_config_incomplete_disables_grammar_toggle(qtbot):
+def test_config_incomplete_defers_grammar_preference(qtbot):
     window = MainWindow()
     qtbot.addWidget(window)
+    window._qsettings.setValue("grammar_enabled", True)
     window.set_config_complete(False)
-    assert not window.grammar_checkbox.isEnabled()
+    assert not window.grammar_enabled
     window.set_config_complete(True)
-    assert window.grammar_checkbox.isEnabled()
+    assert window.grammar_enabled
 
 
 def test_config_incomplete_shows_hint(qtbot):
@@ -311,12 +313,10 @@ def test_config_incomplete_shows_hint(qtbot):
     window.show()
     window.set_config_complete(False)
     assert window.config_hint.isVisible()
-    # 提示与开关气泡都应说明翻译本身也需要配置，而非仅语法/追问。
     assert "翻译" in window.config_hint.text()
-    assert "翻译" in window.grammar_checkbox.toolTip()
+    assert "设置" in window.config_hint.text()
     window.set_config_complete(True)
     assert window.config_hint.isHidden()
-    assert window.grammar_checkbox.toolTip() == ""
 
 
 def test_ready_without_analysis_status_honest(qtbot):
@@ -332,7 +332,7 @@ def test_grammar_toggle_forwards_to_coordinator(qtbot):
     coordinator = TaskCoordinator(AnalysisService(RecordingClient([])))
     window.attach_coordinator(coordinator)
     window.set_config_complete(True)
-    window.grammar_checkbox.setChecked(True)
+    _enable_grammar(window)
     assert coordinator._grammar_enabled is True
 
 
@@ -343,7 +343,7 @@ def test_result_view_grammar_off_hint(qtbot):
     snapshot = _ready_snapshot_without_analysis()  # 仅译文、无解析
     view.render(snapshot)
     note = view._grammar_container.layout().itemAt(0).widget().text()
-    assert "需要开启" in note
+    assert "设置" in note and "开启" in note
 
 
 def test_grammar_off_hides_vocabulary_and_followup(qtbot):
@@ -374,7 +374,8 @@ def test_grammar_off_hides_sections_even_with_analysis(qtbot):
     window.show()
     window.render(_single_snapshot())
     assert window.result_view._vocabulary_section.isVisible()
-    window.grammar_checkbox.setChecked(False)
+    window._qsettings.setValue("grammar_enabled", False)
+    window.apply_preferences()
     window.render(_single_snapshot())
     assert not window.result_view._vocabulary_section.isVisible()
     assert not window.result_view._followup_section.isVisible()

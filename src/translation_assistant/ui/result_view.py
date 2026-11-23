@@ -1,24 +1,28 @@
-"""结果阅读视图。
-
-按“中文译文 → 语法 → 关键词汇”的顺序展示阅读结果，语法区域按句编号、可逐句展开与
-选句，追问区域展示正在讨论的原句并接收问题。外部文本一律按纯文本展示，避免把尖括号
-等字符当作格式。
-"""
+"""中文译文与逐句语法讲解，分别在两个可滚动的标签页中阅读。"""
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QSize, Qt, Signal
+from PySide6.QtGui import QMouseEvent, QPainter, QPaintEvent
 from PySide6.QtWidgets import (
-    QLabel,
-    QPushButton,
-    QTextEdit,
-    QToolButton,
-    QVBoxLayout,
-    QWidget,
+    QApplication, QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea,
+    QSizePolicy, QStyle, QStyleOptionToolButton, QTabWidget, QTextEdit,
+    QToolButton, QVBoxLayout, QWidget,
 )
 
 from translation_assistant.domain import Sentence, SentenceAnalysis, TaskSnapshot
 from translation_assistant.validation import render_translation
+
+
+def _plain_label(text: str = "", name: str = "") -> QLabel:
+    label = QLabel(text)
+    label.setObjectName(name)
+    label.setTextFormat(Qt.PlainText)
+    label.setTextInteractionFlags(Qt.TextSelectableByMouse | Qt.TextSelectableByKeyboard)
+    label.setMinimumWidth(0)
+    label.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+    label.setWordWrap(True)
+    return label
 
 
 def _format_vocabulary(entry) -> str:
@@ -28,8 +32,83 @@ def _format_vocabulary(entry) -> str:
     )
     return (
         f"{entry.lemma}（{entry.part_of_speech}）— {entry.meaning}"
-        f"｜用法：{entry.usage}｜出处：{occurrences}"
+        f"\n用法：{entry.usage}\n出处：{occurrences}"
     )
+
+
+class _SentenceSourceLabel(QLabel):
+    """允许选择原文；普通点击仍交给外层句子按钮。"""
+
+    clicked = Signal()
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:
+        self._press_position = event.position().toPoint()
+        super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event: QMouseEvent) -> None:
+        super().mouseReleaseEvent(event)
+        start = getattr(self, "_press_position", None)
+        if (
+            event.button() == Qt.LeftButton
+            and start is not None
+            and (event.position().toPoint() - start).manhattanLength()
+            < QApplication.startDragDistance()
+            and not self.selectedText()
+        ):
+            self.clicked.emit()
+
+
+class _SentenceButton(QToolButton):
+    """保留 QToolButton 的交互，同时让长原句按实际可用宽度换行。"""
+
+    def __init__(self, sentence: Sentence) -> None:
+        super().__init__()
+        self._sentence = sentence
+        self.setObjectName(f"sentence-header-{sentence.id}")
+        self.setText(f"{sentence.id}  {sentence.source}")
+        self.setToolTip("点击展开详情并选中该句；拖选原文可复制")
+        self.setCheckable(True)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        self.setMinimumWidth(0)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(12, 10, 12, 10)
+        self._source_label = _SentenceSourceLabel()
+        self._source_label.setObjectName(f"sentence-source-{sentence.id}")
+        self._source_label.setTextFormat(Qt.PlainText)
+        self._source_label.setTextInteractionFlags(
+            Qt.TextSelectableByMouse | Qt.TextSelectableByKeyboard
+        )
+        self._source_label.setMinimumWidth(0)
+        self._source_label.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        self._source_label.setWordWrap(True)
+        self._source_label.clicked.connect(self.click)
+        layout.addWidget(self._source_label)
+        self.toggled.connect(self._update_disclosure)
+        self._update_disclosure(False)
+
+    def _update_disclosure(self, expanded: bool) -> None:
+        marker = "▾" if expanded else "▸"
+        self._source_label.setText(f"{marker}  {self._sentence.id}  {self._sentence.source}")
+
+    def hasHeightForWidth(self) -> bool:
+        return True
+
+    def heightForWidth(self, width: int) -> int:
+        return max(40, self.layout().totalHeightForWidth(width))
+
+    def sizeHint(self) -> QSize:
+        return QSize(360, self.heightForWidth(360))
+
+    def minimumSizeHint(self) -> QSize:
+        return QSize(120, 40)
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        # 文本由可换行的子 QLabel 绘制，按钮只绘制自身的背景和交互状态。
+        option = QStyleOptionToolButton()
+        self.initStyleOption(option)
+        option.text = ""
+        painter = QPainter(self)
+        self.style().drawComplexControl(QStyle.CC_ToolButton, option, painter, self)
 
 
 class _SentenceRow(QWidget):
@@ -38,242 +117,272 @@ class _SentenceRow(QWidget):
     selected = Signal(str)
 
     def __init__(
-        self,
-        sentence: Sentence,
-        analysis: SentenceAnalysis | None,
-        expanded_default: bool,
-        parent: QWidget | None = None,
+        self, sentence: Sentence, analysis: SentenceAnalysis | None,
+        expanded_default: bool, parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
         self._sentence = sentence
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-
-        self._header = QToolButton()
-        self._header.setObjectName(f"sentence-header-{sentence.id}")
-        self._header.setText(f"{sentence.id}  {sentence.source}")
-        self._header.setToolButtonStyle(Qt.ToolButtonTextOnly)
-        self._header.setToolTip("点击展开详情并选中该句")
+        layout.setSpacing(10)
+        self._header = _SentenceButton(sentence)
+        self._header.setChecked(expanded_default)
         self._header.clicked.connect(self._on_click)
         layout.addWidget(self._header)
-
         self._detail = QWidget()
         self._detail.setObjectName(f"sentence-detail-{sentence.id}")
         detail_layout = QVBoxLayout(self._detail)
-        detail_layout.setContentsMargins(8, 0, 0, 0)
-
-        skeleton = analysis.skeleton if analysis else ""
-        skeleton_label = QLabel(f"主干：{skeleton}")
-        skeleton_label.setTextFormat(Qt.PlainText)
-        skeleton_label.setWordWrap(True)
-        detail_layout.addWidget(skeleton_label)
-
+        detail_layout.setContentsMargins(12, 0, 4, 12)
+        detail_layout.setSpacing(10)
+        detail_layout.addWidget(_plain_label(f"主干：{analysis.skeleton if analysis else ''}"))
         if analysis is not None:
-            structure_label = QLabel(f"结构：{analysis.structure_explanation}")
-            structure_label.setTextFormat(Qt.PlainText)
-            structure_label.setWordWrap(True)
-            detail_layout.addWidget(structure_label)
+            detail_layout.addWidget(_plain_label(f"结构：{analysis.structure_explanation}"))
             for point in analysis.grammar:
-                point_label = QLabel(
-                    f"· {point.quote}（{point.term}）：{point.plain_explanation}"
+                detail_layout.addWidget(
+                    _plain_label(f"· {point.quote}（{point.term}）：{point.plain_explanation}")
                 )
-                point_label.setTextFormat(Qt.PlainText)
-                point_label.setWordWrap(True)
-                detail_layout.addWidget(point_label)
-
         layout.addWidget(self._detail)
-        if expanded_default:
-            self._detail.show()
-        else:
-            self._detail.hide()
+        self._detail.setVisible(expanded_default)
 
     def _on_click(self) -> None:
         self.selected.emit(self._sentence.id)
-        if self._detail.isVisible():
-            self._detail.hide()
-        else:
-            self._detail.show()
+        self._detail.setVisible(self._header.isChecked())
 
 
 class ResultView(QWidget):
-    """按顺序展示译文、语法、词汇与追问区域的结果视图。"""
+    """两个阅读页面；词汇和追问附属于语法讲解。"""
 
     sentence_selected = Signal(str)
     question_requested = Signal(str)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
+        self.setObjectName("result-view")
         self._layout = QVBoxLayout(self)
         self._layout.setContentsMargins(0, 0, 0, 0)
+        self.tabs = QTabWidget()
+        self.tabs.setObjectName("result-tabs")
+        self.tabs.setDocumentMode(True)
+        self.tabs.setUsesScrollButtons(False)
+        self._layout.addWidget(self.tabs)
+        translation_page, translation_layout = self._make_page("translation-scroll")
+        grammar_page, grammar_layout = self._make_page("grammar-scroll")
+        self.tabs.addTab(translation_page, "中文译文")
+        self.tabs.addTab(grammar_page, "语法讲解")
 
-        # 首屏占位：还没有译文时说明这里将出现什么，避免四个空标题的开场。
-        self.placeholder_label = QLabel(
-            "粘贴英文后，这里会显示中文译文、语法讲解与关键词汇。"
+        self._translation_section, section_layout = self._make_section(
+            "translation-section", None
         )
-        self.placeholder_label.setObjectName("placeholder-label")
-        self.placeholder_label.setTextFormat(Qt.PlainText)
-        self.placeholder_label.setWordWrap(True)
-        self.placeholder_label.setStyleSheet("color: #888;")
-        self._layout.addWidget(self.placeholder_label)
-
-        self._translation_section, translation_layout = self._make_section(
-            "translation-section", "中文译文"
+        self.copy_button = QPushButton("复制译文")
+        self.copy_button.setObjectName("copy-translation-button")
+        self.copy_button.setEnabled(False)
+        self.copy_button.clicked.connect(self._copy_translation)
+        self.tabs.setCornerWidget(self.copy_button, Qt.TopRightCorner)
+        self.tabs.currentChanged.connect(
+            lambda index: self.copy_button.setVisible(index == 0)
         )
-        self.translation_label = QLabel("")
-        self.translation_label.setTextFormat(Qt.PlainText)
-        self.translation_label.setWordWrap(True)
-        translation_layout.addWidget(self.translation_label)
-        # 模型返回的备注（歧义说明、样例免责等）：有内容时展示，否则隐藏。
-        self.notes_label = QLabel("")
-        self.notes_label.setObjectName("notes-label")
-        self.notes_label.setTextFormat(Qt.PlainText)
-        self.notes_label.setWordWrap(True)
-        self.notes_label.setStyleSheet("color: #777;")
+        self.placeholder_label = _plain_label(
+            "粘贴英文后，中文译文会显示在这里。\n需要理解句子结构时，可以开启语法讲解。",
+            "placeholder-label",
+        )
+        section_layout.addWidget(self.placeholder_label)
+        self.translation_label = _plain_label("", "translation-label")
+        section_layout.addWidget(self.translation_label)
+        self.notes_label = _plain_label("", "notes-label")
         self.notes_label.hide()
-        translation_layout.addWidget(self.notes_label)
-        self._layout.addWidget(self._translation_section)
+        section_layout.addWidget(self.notes_label)
+        translation_layout.addWidget(self._translation_section)
+        translation_layout.addStretch(1)
 
-        self._grammar_section, grammar_layout = self._make_section(
-            "grammar-section", "语法讲解"
+        self._grammar_section, section_layout = self._make_section(
+            "grammar-section", "逐句讲解"
         )
-        self._grammar_container = QWidget()
-        grammar_layout.addWidget(self._grammar_container)
-        self._grammar_container.setLayout(QVBoxLayout())
-        self._layout.addWidget(self._grammar_section)
-
-        self._vocabulary_section, vocabulary_layout = self._make_section(
+        self._grammar_container = self._make_container()
+        section_layout.addWidget(self._grammar_container)
+        grammar_layout.addWidget(self._grammar_section)
+        self._vocabulary_section, section_layout = self._make_section(
             "vocabulary-section", "关键词汇"
         )
-        self._vocabulary_container = QWidget()
-        vocabulary_layout.addWidget(self._vocabulary_container)
-        self._vocabulary_container.setLayout(QVBoxLayout())
-        self._layout.addWidget(self._vocabulary_section)
-
-        self._followup_section, followup_layout = self._make_section(
-            "followup-section", "追问"
+        self._vocabulary_container = self._make_container()
+        section_layout.addWidget(self._vocabulary_container)
+        grammar_layout.addWidget(self._vocabulary_section)
+        self._followup_section, section_layout = self._make_section(
+            "followup-section", "继续理解这句话"
         )
-        self.discussed_sentence_label = QLabel("正在讨论的原句：（未选择）")
-        self.discussed_sentence_label.setTextFormat(Qt.PlainText)
-        self.discussed_sentence_label.setWordWrap(True)
-        followup_layout.addWidget(self.discussed_sentence_label)
+        self.discussed_sentence_label = _plain_label(
+            "正在讨论的原句：（未选择）", "discussed-sentence-label"
+        )
+        section_layout.addWidget(self.discussed_sentence_label)
         self.question_input = QTextEdit()
-        self.question_input.setFixedHeight(60)
-        self.question_input.setPlaceholderText("针对当前句子提问…")
-        followup_layout.addWidget(self.question_input)
+        self.question_input.setObjectName("followup-question-input")
+        self.question_input.setFixedHeight(76)
+        self.question_input.setPlaceholderText("先点击上方原句，再提出你的问题…")
+        section_layout.addWidget(self.question_input)
         self.question_button = QPushButton("提问")
-        # 只有选中具体句子后才允许提问，避免无选句时的静默无效点击。
+        self.question_button.setObjectName("followup-question-button")
         self.question_button.setEnabled(False)
         self.question_button.clicked.connect(self._on_question_submit)
-        followup_layout.addWidget(self.question_button)
-        self.answer_label = QLabel("")
-        self.answer_label.setTextFormat(Qt.PlainText)
-        self.answer_label.setWordWrap(True)
-        followup_layout.addWidget(self.answer_label)
-        self._layout.addWidget(self._followup_section)
+        section_layout.addWidget(self.question_button, 0, Qt.AlignLeft)
+        self.answer_label = _plain_label("", "followup-answer-label")
+        section_layout.addWidget(self.answer_label)
+        grammar_layout.addWidget(self._followup_section)
+        grammar_layout.addStretch(1)
 
         self._current_sentences: dict[str, str] = {}
         self._follow_up_sentence_id: str | None = None
         self._grammar_enabled = False
+        self._task_id: str | None = None
+        self._analysis_received = False
+        self._last_snapshot: TaskSnapshot | None = None
+        self._copy_text = ""
+        self._vocabulary_section.hide()
+        self._followup_section.hide()
+        self._show_grammar_state(None)
 
-    def set_grammar_enabled(self, enabled: bool) -> None:
-        """控制语法区域是否随解析结果展示；关闭时给出开启提示。"""
-        self._grammar_enabled = bool(enabled)
+    def _make_page(self, name: str) -> tuple[QWidget, QVBoxLayout]:
+        page = QWidget()
+        page_layout = QVBoxLayout(page)
+        page_layout.setContentsMargins(0, 0, 0, 0)
+        scroll = QScrollArea()
+        scroll.setObjectName(name)
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        content = QWidget()
+        content.setObjectName(f"{name}-content")
+        content_layout = QVBoxLayout(content)
+        content_layout.setContentsMargins(20, 20, 20, 24)
+        content_layout.setSpacing(24)
+        scroll.setWidget(content)
+        page_layout.addWidget(scroll)
+        return page, content_layout
 
-    def _make_section(self, name: str, title: str) -> tuple[QWidget, QVBoxLayout]:
+    def _make_section(self, name: str, title: str | None) -> tuple[QWidget, QVBoxLayout]:
         section = QWidget()
         section.setObjectName(name)
         layout = QVBoxLayout(section)
         layout.setContentsMargins(0, 0, 0, 0)
-        title_label = QLabel(title)
-        title_label.setStyleSheet("font-weight: bold;")
-        layout.addWidget(title_label)
+        layout.setSpacing(14)
+        if title is not None:
+            heading = QHBoxLayout()
+            heading.addWidget(_plain_label(title, "section-title"), 1)
+            layout.addLayout(heading)
         return section, layout
 
+    def _make_container(self) -> QWidget:
+        container = QWidget()
+        layout = QVBoxLayout(container)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(16)
+        return container
+
+    def set_grammar_enabled(self, enabled: bool) -> None:
+        """切换讲解可用状态，并把用户带到对应的阅读页面。"""
+        changed = self._grammar_enabled != bool(enabled)
+        self._grammar_enabled = bool(enabled)
+        if changed:
+            if self._last_snapshot is not None:
+                self.render(self._last_snapshot)
+            else:
+                self._clear_layout(self._grammar_container.layout())
+                self._show_grammar_state(None)
+        self.tabs.setCurrentIndex(1 if enabled else 0)
+
     def section_names(self) -> list[str]:
-        """按布局顺序返回各区域的对象名，用于校验展示顺序。"""
-        names: list[str] = []
-        for i in range(self._layout.count()):
-            widget = self._layout.itemAt(i).widget()
-            if widget is not None:
-                names.append(widget.objectName())
-        return names
+        """返回阅读内容的逻辑顺序，兼容两个标签页中的展示结构。"""
+        return [
+            self._translation_section.objectName(), self._grammar_section.objectName(),
+            self._vocabulary_section.objectName(), self._followup_section.objectName(),
+        ]
+
+    def show_translation_preview(self, text: str) -> None:
+        """展示上游提取的临时中文正文；最终快照仍须通过结构校验。"""
+        self.translation_label.setText(text)
+        self.placeholder_label.hide()
+        self.notes_label.hide()
+        self._copy_text = ""
+        self.copy_button.setEnabled(False)
 
     def render(self, snapshot: TaskSnapshot) -> None:
-        """根据任务快照刷新译文、语法、词汇与追问区域。"""
+        """以校验后的任务快照替换预览，并刷新逐句讲解。"""
+        if snapshot.task_id != self._task_id:
+            self._task_id = snapshot.task_id
+            self._analysis_received = False
+            self.tabs.setCurrentIndex(0)
+        self._last_snapshot = snapshot
         self._clear_layout(self._grammar_container.layout())
         self._clear_layout(self._vocabulary_container.layout())
         self.discussed_sentence_label.setText("正在讨论的原句：（未选择）")
         self.answer_label.setText("")
         self._current_sentences = {}
         self._follow_up_sentence_id = None
-        # 新快照尚无选句，提问按钮回到不可用状态。
         self.question_button.setEnabled(False)
-
-        translation = snapshot.translation
-        analysis = snapshot.analysis
-        # 首屏占位只在既无译文、也无错误时显示；失败时直接呈现错误，避免占位压在错误上方。
+        translation, analysis = snapshot.translation, snapshot.analysis
         self.placeholder_label.setVisible(
             translation is None and snapshot.error_message is None
         )
-        # 语法开关是展示的权威：关闭时即便已有解析，也不展示语法/词汇/追问。
-        grammar_active = self._grammar_enabled and analysis is not None
-
-        # 关键词汇与追问依赖语法展示；无条目时一并隐藏，避免只有标题的空区域。
-        self._vocabulary_section.setVisible(
-            self._grammar_enabled and analysis is not None and bool(analysis.vocabulary)
+        self.placeholder_label.setText(
+            "正在翻译，中文译文将逐步显示…" if snapshot.phase == "translating"
+            else "粘贴英文后，中文译文会显示在这里。\n需要理解句子结构时，可以开启语法讲解。"
         )
+        grammar_active = self._grammar_enabled and analysis is not None and translation is not None
+        self._vocabulary_section.setVisible(grammar_active and bool(analysis.vocabulary))
         self._followup_section.setVisible(grammar_active)
-
+        self._copy_text = render_translation(translation) if translation is not None else ""
+        self.copy_button.setEnabled(bool(self._copy_text))
+        self.translation_label.setText(self._copy_text or snapshot.error_message or "")
+        self.notes_label.setText("\n".join(translation.notes) if translation else "")
+        self.notes_label.setVisible(bool(translation and translation.notes))
         if translation is not None:
-            self.translation_label.setText(render_translation(translation))
             self._current_sentences = {
                 sentence.id: sentence.source for sentence in translation.sentences
             }
-            notes = translation.notes
-            if notes:
-                # 备注各占一行，避免以“；”拼接后与句末标点重复。
-                self.notes_label.setText("\n".join(notes))
-                self.notes_label.show()
-            else:
-                self.notes_label.hide()
-            if grammar_active:
-                analysis_by_id = {a.sentence_id: a for a in analysis.sentences}
-                is_single = len(translation.sentences) == 1
-                for sentence in translation.sentences:
-                    row = _SentenceRow(
-                        sentence,
-                        analysis_by_id.get(sentence.id),
-                        expanded_default=is_single,
-                    )
-                    row.selected.connect(self._on_sentence_selected)
-                    self._grammar_container.layout().addWidget(row)
-            else:
-                if self._grammar_enabled:
-                    note_text = "解析尚未完成，可重试解析"
-                else:
-                    note_text = "语法讲解、关键词汇与追问需要开启工具栏的“语法讲解”"
-                note = QLabel(note_text)
-                note.setWordWrap(True)
-                self._grammar_container.layout().addWidget(note)
-        else:
-            self.translation_label.setText(snapshot.error_message or "")
-            self.notes_label.hide()
-
-        if analysis is not None:
+        if grammar_active:
+            analysis_by_id = {entry.sentence_id: entry for entry in analysis.sentences}
+            for sentence in translation.sentences:
+                row = _SentenceRow(
+                    sentence, analysis_by_id.get(sentence.id),
+                    expanded_default=len(translation.sentences) == 1,
+                )
+                row.selected.connect(self._on_sentence_selected)
+                self._grammar_container.layout().addWidget(row)
             for entry in analysis.vocabulary:
-                label = QLabel(_format_vocabulary(entry))
-                label.setTextFormat(Qt.PlainText)
-                label.setWordWrap(True)
-                self._vocabulary_container.layout().addWidget(label)
+                self._vocabulary_container.layout().addWidget(
+                    _plain_label(_format_vocabulary(entry))
+                )
+            if not self._analysis_received:
+                self._analysis_received = True
+                self.tabs.setCurrentIndex(1)
+        else:
+            self._show_grammar_state(snapshot)
+
+    def _show_grammar_state(self, snapshot: TaskSnapshot | None) -> None:
+        if not self._grammar_enabled:
+            text = "语法讲解需在“设置”中开启，并配置可用的模型服务。开启后，可以逐句查看结构、词汇并继续追问。"
+        elif snapshot is None or snapshot.phase == "idle":
+            text = "完成翻译后，这里会按原句显示语法讲解。"
+        elif snapshot.phase == "analyzing":
+            text = "正在分析句子结构与语法，请稍候…"
+        elif snapshot.phase == "analysis_failed":
+            text = f"语法分析失败：{snapshot.error_message or '请重试解析。'}"
+        elif snapshot.phase == "translation_failed":
+            text = "翻译失败，尚未开始语法分析。请先重试翻译。"
+        elif snapshot.phase == "translating":
+            text = "正在翻译，完成后将继续分析语法…"
+        else:
+            text = "当前译文尚无语法讲解，可以重新翻译或重试解析。"
+        self._grammar_container.layout().addWidget(_plain_label(text, "grammar-state-label"))
+
+    def _copy_translation(self) -> None:
+        if self._copy_text:
+            QApplication.clipboard().setText(self._copy_text)
 
     def _on_sentence_selected(self, sentence_id: str) -> None:
         self.sentence_selected.emit(sentence_id)
         source = self._current_sentences.get(sentence_id, "")
         self.discussed_sentence_label.setText(f"正在讨论的原句：{source}")
-        # 切换句子时清空上一句的回答，避免旧回答串入当前区域
         self._follow_up_sentence_id = sentence_id
         self.answer_label.setText("")
-        # 已有明确选句，提问按钮可用。
         self.question_button.setEnabled(True)
 
     def show_follow_up_waiting(self, token: object) -> None:
@@ -299,13 +408,13 @@ class ResultView(QWidget):
 
     def _on_question_submit(self) -> None:
         question = self.question_input.toPlainText()
-        if not question.strip():
-            return
-        self.question_requested.emit(question)
+        if question.strip():
+            self.question_requested.emit(question)
 
     def _clear_layout(self, layout: QVBoxLayout) -> None:
         while layout.count():
             child = layout.takeAt(0)
             widget = child.widget()
             if widget is not None:
+                widget.setParent(None)
                 widget.deleteLater()

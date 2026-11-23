@@ -15,14 +15,24 @@ from translation_assistant.settings import DEFAULT_TIMEOUT, Settings
 from translation_assistant.ui.settings_dialog import SettingsDialog
 
 
+def _dialog_with_selected_model(qtbot, qs):
+    dialog = SettingsDialog(qs, discoverer=lambda *_: ["test-model"])
+    qtbot.addWidget(dialog)
+    dialog.base_url_edit.setText("https://api.example.com/v1")
+    dialog.api_key_edit.setText("test-key")
+    dialog.detect_button.click()
+    qtbot.waitUntil(lambda: dialog.model_combo.count() == 1)
+    dialog.model_combo.setCurrentIndex(0)
+    dialog.add_model_button.click()
+    dialog.registered_models_list.setCurrentRow(0)
+    dialog.use_model_button.click()
+    return dialog
+
+
 def test_dialog_saves_valid_config(qtbot):
     qs = QSettings("translation-assistant", "test")
     qs.clear()
-    dialog = SettingsDialog(qs)
-    qtbot.addWidget(dialog)
-    dialog.base_url_edit.setText("https://api.example.com/v1")
-    dialog.model_edit.setText("test-model")
-    dialog.api_key_edit.setText("test-key")
+    dialog = _dialog_with_selected_model(qtbot, qs)
     dialog.timeout_edit.setText("60")
     dialog.save_button.click()
     loaded = Settings.load(qs)
@@ -33,10 +43,8 @@ def test_dialog_saves_valid_config(qtbot):
 def test_dialog_rejects_empty_required_fields(qtbot):
     qs = QSettings("translation-assistant", "test")
     qs.clear()
-    dialog = SettingsDialog(qs)
-    qtbot.addWidget(dialog)
+    dialog = _dialog_with_selected_model(qtbot, qs)
     dialog.base_url_edit.setText("")
-    dialog.model_edit.setText("test-model")
     dialog.api_key_edit.setText("test-key")
     dialog.show()
     with patch("translation_assistant.ui.settings_dialog.QMessageBox.warning") as mock_warning:
@@ -52,11 +60,7 @@ def test_dialog_empty_timeout_uses_default(qtbot):
     """超时为可选；清空预填的超时框应视为使用默认值并允许保存。"""
     qs = QSettings("translation-assistant", "test")
     qs.clear()
-    dialog = SettingsDialog(qs)
-    qtbot.addWidget(dialog)
-    dialog.base_url_edit.setText("https://api.example.com/v1")
-    dialog.model_edit.setText("test-model")
-    dialog.api_key_edit.setText("test-key")
+    dialog = _dialog_with_selected_model(qtbot, qs)
     dialog.timeout_edit.setText("")
     with patch("translation_assistant.ui.settings_dialog.QMessageBox.warning") as mock_warning:
         dialog.save_button.click()
@@ -69,11 +73,7 @@ def test_dialog_empty_timeout_uses_default(qtbot):
 def test_dialog_rejects_non_positive_timeout(qtbot):
     qs = QSettings("translation-assistant", "test")
     qs.clear()
-    dialog = SettingsDialog(qs)
-    qtbot.addWidget(dialog)
-    dialog.base_url_edit.setText("https://api.example.com/v1")
-    dialog.model_edit.setText("test-model")
-    dialog.api_key_edit.setText("test-key")
+    dialog = _dialog_with_selected_model(qtbot, qs)
     for bad in ("abc", "0", "-5", "nan", "inf"):
         dialog.timeout_edit.setText(bad)
         with patch(

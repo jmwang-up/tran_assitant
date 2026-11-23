@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 
 from translation_assistant.domain import (
     AnalysisResult,
@@ -25,7 +26,8 @@ from translation_assistant.prompts import (
     FOLLOW_UP_SYSTEM_PROMPT,
     TRANSLATION_SYSTEM_PROMPT,
 )
-from translation_assistant.validation import parse_analysis, parse_translation
+from translation_assistant.streaming import TranslationPreview
+from translation_assistant.validation import parse_analysis, parse_translation, render_translation
 
 
 def _decode_json(response: str) -> dict[str, object]:
@@ -120,6 +122,36 @@ class AnalysisService:
         response = self._client.complete(TRANSLATION_SYSTEM_PROMPT, {"source": source})
         data = _decode_json(response)
         return parse_translation(task_id, source, data)
+
+    def translate_progress(
+        self, task_id: str, source: str, on_preview: Callable[[str], None]
+    ) -> TranslationResult:
+        """发布累计的临时中文译文，完整回复仍须通过正式校验。
+
+        支持流式的客户端只发送一次流式请求。旧客户端保留普通调用行为；任何请求失败都直接
+        向上报告，避免失败后重发造成重复调用或计费。
+        """
+        preview = TranslationPreview(source)
+        last_preview = ""
+
+        def accept_delta(delta: str) -> None:
+            nonlocal last_preview
+            text = preview.feed(delta)
+            if text and text != last_preview:
+                last_preview = text
+                on_preview(text)
+
+        client = self._client
+        stream_complete = getattr(client, "stream_complete", None)
+        if callable(stream_complete):
+            response = stream_complete(TRANSLATION_SYSTEM_PROMPT, {"source": source}, accept_delta)
+        else:
+            response = client.complete(TRANSLATION_SYSTEM_PROMPT, {"source": source})
+        result = parse_translation(task_id, source, _decode_json(response))
+        final_text = render_translation(result)
+        if final_text != last_preview:
+            on_preview(final_text)
+        return result
 
     def analyze(self, translation: TranslationResult) -> AnalysisResult:
         """解析阶段：携带原文与逐句译文请求语法与词汇，解码并校验为 ``AnalysisResult``。"""

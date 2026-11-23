@@ -1,105 +1,559 @@
-"""设置对话框。
-
-编辑模型服务的四项配置：服务地址、模型名、API 密钥、超时。构造时从 ``QSettings`` 读取
-当前值填充输入框；“保存”按钮校验必填项与超时合法性，合规则写回 ``QSettings`` 并关闭，不合
-规则弹出提示且不关闭、不落盘；“取消”按钮直接关闭不保存。外部输入按纯文本展示，密钥输入
-以密码方式回显，避免明文外泄。
-"""
+"""分类设置、多个服务草稿与明确选用的唯一模型。"""
 
 from __future__ import annotations
 
 import math
+import uuid
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from threading import Thread
 
-from PySide6.QtCore import QSettings
+from PySide6.QtCore import QObject, QSettings, Qt, Signal, Slot
+from PySide6.QtGui import QCloseEvent, QFont
 from PySide6.QtWidgets import (
-    QDialog,
-    QFormLayout,
-    QHBoxLayout,
-    QLineEdit,
-    QMessageBox,
-    QPushButton,
-    QVBoxLayout,
-    QWidget,
+    QCheckBox, QComboBox, QDialog, QFontComboBox, QHBoxLayout, QListWidget,
+    QListWidgetItem, QMessageBox, QPushButton, QSplitter, QStackedWidget,
+    QVBoxLayout, QWidget,
 )
 
 from translation_assistant.errors import ConfigurationError
-from translation_assistant.settings import DEFAULT_TIMEOUT, Settings
+from translation_assistant.model_discovery import discover_models, normalize_base_url
+from translation_assistant.model_registry import ModelRegistry, ModelService
+from translation_assistant.preferences import FONT_SIZES, Preferences
+from translation_assistant.settings import DEFAULT_TIMEOUT
+from translation_assistant.ui.model_service_editor import ModelServiceEditor
+from translation_assistant.ui.settings_sections import (
+    CollapsibleSection, form_layout, scroll_page, text_label,
+)
+
+Discoverer = Callable[[str, str, float], list[str]]
+
+
+@dataclass
+class _ServiceDraft:
+    id: str
+    name: str
+    base_url: str = ""
+    api_key: str = ""
+    timeout_text: str = str(DEFAULT_TIMEOUT)
+    models: list[str] = field(default_factory=list)
+    discovered: list[str] = field(default_factory=list)
+    discovered_connection: tuple[str, str] | None = None
+    candidate: str = ""
+    status: str = "填写服务地址与 Token 后检测模型，再添加到已注册模型。"
+
+
+class _DiscoverySignals(QObject):
+    finished = Signal(int, str, object, object, object)
+
+
+class _DiscoveryWorker:
+    def __init__(self, generation: int, service_id: str, connection: tuple[str, str],
+                 timeout: float, discoverer: Discoverer) -> None:
+        self.signals = _DiscoverySignals()
+        self.generation, self.service_id = generation, service_id
+        self.connection, self.timeout, self.discoverer = connection, timeout, discoverer
+
+    def run(self) -> None:
+        models, error = None, None
+        try:
+            models = self.discoverer(*self.connection, self.timeout)
+            if not isinstance(models, list) or any(
+                not isinstance(model, str) or not model.strip() for model in models
+            ):
+                raise ValueError("服务返回的模型列表格式不正确。")
+            models = list(dict.fromkeys(model.strip() for model in models))
+        except Exception as exc:
+            error = str(exc).strip() or "请确认服务是否支持模型列表接口。"
+            token = self.connection[1].strip()
+            if token:
+                error = error.replace(token, "[已隐藏]")
+        self.signals.finished.emit(self.generation, self.service_id, self.connection, models, error)
 
 
 class SettingsDialog(QDialog):
-    """编辑并保存模型服务配置的对话框。"""
+    """所有编辑只修改草稿；保存统一提交注册表与阅读偏好。"""
 
-    def __init__(self, qsettings: QSettings, parent: QWidget | None = None) -> None:
+    def __init__(self, qsettings: QSettings, parent: QWidget | None = None, *,
+                 discoverer: Discoverer | None = None) -> None:
         super().__init__(parent)
         self._qsettings = qsettings
+        self._discoverer = discoverer if discoverer is not None else discover_models
+        self._generation = 0
+        self._closed = False
+        self._loading_editor = False
+        self._detection_busy = False
+        self._workers: dict[int, _DiscoveryWorker] = {}
+        self._drafts: dict[str, _ServiceDraft] = {}
+        self._service_order: list[str] = []
+        self._current_service_id: str | None = None
+        self._active_service_id: str | None = None
+        self._active_model: str | None = None
+        self._registry_load_error: str | None = None
         self.setWindowTitle("设置")
+        self.setObjectName("settings-dialog")
+        self.resize(1000, 700)
+        self.setMinimumSize(760, 480)
         self._build_ui()
+        self._connect_editor()
         self._load_from_qsettings()
 
     def _build_ui(self) -> None:
         layout = QVBoxLayout(self)
-
-        form = QFormLayout()
-        self.base_url_edit = QLineEdit()
-        self.base_url_edit.setPlaceholderText("例如 https://api.example.com/v1")
-        self.model_edit = QLineEdit()
-        self.model_edit.setPlaceholderText("例如 gpt-4o-mini")
-        self.api_key_edit = QLineEdit()
-        self.api_key_edit.setPlaceholderText("API 密钥")
-        self.api_key_edit.setEchoMode(QLineEdit.Password)
-        self.timeout_edit = QLineEdit()
-        self.timeout_edit.setPlaceholderText("例如 30")
-        form.addRow("服务地址", self.base_url_edit)
-        form.addRow("模型名", self.model_edit)
-        form.addRow("API 密钥", self.api_key_edit)
-        form.addRow("超时（秒）", self.timeout_edit)
-        layout.addLayout(form)
-
-        button_row = QHBoxLayout()
-        button_row.addStretch(1)
-        self.save_button = QPushButton("保存")
-        self.save_button.setObjectName("save-button")
-        self.save_button.clicked.connect(self._on_save)
+        layout.setContentsMargins(18, 18, 18, 16)
+        layout.setSpacing(14)
+        columns = QSplitter(Qt.Horizontal)
+        columns.setObjectName("settings-columns")
+        columns.setChildrenCollapsible(False)
+        columns.setHandleWidth(8)
+        self.navigation = QListWidget()
+        self.navigation.setObjectName("settings-navigation")
+        self.navigation.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.navigation.addItems(["模型服务", "外观", "语法讲解"])
+        self.navigation.setMinimumWidth(110)
+        self.pages = QStackedWidget()
+        self.pages.setObjectName("settings-pages")
+        self.pages.addWidget(self._build_services_page())
+        self.pages.addWidget(self._build_appearance_page())
+        self.pages.addWidget(self._build_grammar_page())
+        columns.addWidget(self.navigation)
+        columns.addWidget(self.pages)
+        columns.setStretchFactor(0, 0)
+        columns.setStretchFactor(1, 1)
+        columns.setSizes([140, 810])
+        self.navigation.currentRowChanged.connect(self.pages.setCurrentIndex)
+        self.navigation.setCurrentRow(0)
+        layout.addWidget(columns, 1)
+        footer = QHBoxLayout()
+        footer.addWidget(text_label("保存后应用全部更改。", "settings-save-hint"), 1)
         self.cancel_button = QPushButton("取消")
         self.cancel_button.setObjectName("cancel-button")
         self.cancel_button.clicked.connect(self.reject)
-        button_row.addWidget(self.save_button)
-        button_row.addWidget(self.cancel_button)
-        layout.addLayout(button_row)
+        self.save_button = QPushButton("保存")
+        self.save_button.setObjectName("save-button")
+        self.save_button.setDefault(True)
+        self.save_button.clicked.connect(self._on_save)
+        footer.addWidget(self.cancel_button)
+        footer.addWidget(self.save_button)
+        layout.addLayout(footer)
+
+    def _build_services_page(self) -> QWidget:
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(4, 0, 0, 0)
+        layout.setSpacing(12)
+        self.active_model_label = text_label("当前使用：未选择", "active-model-label")
+        layout.addWidget(self.active_model_label)
+        splitter = QSplitter(Qt.Horizontal)
+        splitter.setObjectName("services-splitter")
+        splitter.setChildrenCollapsible(False)
+        splitter.setHandleWidth(8)
+        service_pane = QWidget()
+        service_pane.setMinimumWidth(150)
+        service_layout = QVBoxLayout(service_pane)
+        service_layout.setContentsMargins(0, 0, 0, 0)
+        service_layout.setSpacing(10)
+        service_layout.addWidget(text_label("服务列表", "section-title"))
+        self.service_list = QListWidget()
+        self.service_list.setObjectName("service-list")
+        self.service_list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.service_list.setTextElideMode(Qt.ElideRight)
+        service_layout.addWidget(self.service_list, 1)
+        actions = QHBoxLayout()
+        self.add_service_button = QPushButton("新增服务")
+        self.add_service_button.setObjectName("add-service-button")
+        self.add_service_button.clicked.connect(self._on_add_service)
+        self.remove_service_button = QPushButton("删除")
+        self.remove_service_button.setObjectName("remove-service-button")
+        self.remove_service_button.clicked.connect(self._on_remove_service)
+        actions.addWidget(self.add_service_button)
+        actions.addWidget(self.remove_service_button)
+        service_layout.addLayout(actions)
+        splitter.addWidget(service_pane)
+        scroll, _, editor_layout = scroll_page("model-service-scroll")
+        self.editor = ModelServiceEditor()
+        self.editor.setMinimumWidth(300)
+        editor_layout.addWidget(self.editor)
+        editor_layout.addStretch(1)
+        splitter.addWidget(scroll)
+        splitter.setStretchFactor(0, 0)
+        splitter.setStretchFactor(1, 1)
+        splitter.setSizes([185, 570])
+        layout.addWidget(splitter, 1)
+        # 公共代理均指向当前编辑器中实际展示、可交互的控件。
+        for name in (
+            "service_name_edit", "base_url_edit", "api_key_edit", "timeout_edit",
+            "detect_button", "model_combo", "status_label", "registered_models_list",
+            "add_model_button", "use_model_button", "remove_model_button",
+            "connection_section", "models_section", "advanced_section",
+        ):
+            setattr(self, name, getattr(self.editor, name))
+        self.service_list.currentItemChanged.connect(self._on_service_selected)
+        return page
+
+    def _build_appearance_page(self) -> QWidget:
+        scroll, _, layout = scroll_page("appearance-scroll")
+        section = CollapsibleSection("阅读外观", "appearance-settings")
+        form = form_layout()
+        self.font_combo = QFontComboBox()
+        self.font_combo.setObjectName("settings-font-combo")
+        self.font_combo.setEditable(False)
+        self.font_combo.setPlaceholderText("系统默认")
+        self.font_reset_button = QPushButton("系统默认")
+        self.font_reset_button.clicked.connect(lambda: self.font_combo.setCurrentIndex(-1))
+        font_row = QHBoxLayout()
+        font_row.addWidget(self.font_combo, 1)
+        font_row.addWidget(self.font_reset_button)
+        form.addRow(text_label("字体"), font_row)
+        self.size_combo = QComboBox()
+        self.size_combo.setObjectName("settings-font-size-combo")
+        self.size_combo.addItems(list(FONT_SIZES))
+        form.addRow(text_label("字号"), self.size_combo)
+        section.content_layout.addLayout(form)
+        layout.addWidget(section)
+        layout.addStretch(1)
+        return scroll
+
+    def _build_grammar_page(self) -> QWidget:
+        scroll, _, layout = scroll_page("grammar-settings-scroll")
+        section = CollapsibleSection("语法讲解", "grammar-settings")
+        self.grammar_checkbox = QCheckBox("翻译时生成语法讲解")
+        self.grammar_checkbox.setObjectName("settings-grammar-checkbox")
+        section.content_layout.addWidget(self.grammar_checkbox)
+        section.content_layout.addWidget(text_label(
+            "开启后会继续分析句子结构与词汇。未配置模型时也可保存偏好，选用模型后生效。"
+        ))
+        layout.addWidget(section)
+        layout.addStretch(1)
+        return scroll
+
+    def _connect_editor(self) -> None:
+        self.service_name_edit.textChanged.connect(self._on_name_changed)
+        self.base_url_edit.textChanged.connect(self._on_connection_changed)
+        self.api_key_edit.textChanged.connect(self._on_connection_changed)
+        self.timeout_edit.textChanged.connect(self._on_timeout_changed)
+        self.detect_button.clicked.connect(self._on_detect)
+        self.model_combo.currentIndexChanged.connect(self._on_candidate_changed)
+        self.add_model_button.clicked.connect(self._on_add_model)
+        self.registered_models_list.currentItemChanged.connect(self._update_model_buttons)
+        self.use_model_button.clicked.connect(self._on_use_model)
+        self.remove_model_button.clicked.connect(self._on_remove_model)
 
     def _load_from_qsettings(self) -> None:
-        """从 QSettings 读取当前配置填充输入框。"""
-        settings = Settings.load(self._qsettings)
-        self.base_url_edit.setText(settings.base_url)
-        self.model_edit.setText(settings.model)
-        self.api_key_edit.setText(settings.api_key)
-        self.timeout_edit.setText(str(settings.timeout))
+        preferences = Preferences.load(self._qsettings)
+        if preferences.font_family:
+            self.font_combo.setCurrentFont(QFont(preferences.font_family))
+        else:
+            self.font_combo.setCurrentIndex(-1)
+        self.size_combo.setCurrentText(preferences.font_size)
+        self.grammar_checkbox.setChecked(preferences.grammar_enabled)
+        try:
+            registry = ModelRegistry.load(self._qsettings)
+        except ConfigurationError as exc:
+            self._registry_load_error = str(exc)
+            self.add_service_button.setText("重新配置")
+            self._populate_services(None)
+            return
+        self._active_service_id, self._active_model = registry.active_service_id, registry.active_model
+        for service in registry.services:
+            draft = _ServiceDraft(
+                service.id, service.name, service.base_url, service.api_key, str(service.timeout),
+                list(service.models), list(service.models), (service.base_url, service.api_key),
+                registry.active_model if service.id == registry.active_service_id else "",
+                "已载入注册模型；检测仅更新候选列表，不会改变当前使用的模型。",
+            )
+            self._drafts[draft.id] = draft
+            self._service_order.append(draft.id)
+        if self._service_order:
+            self._populate_services(self._active_service_id or self._service_order[0])
+        else:
+            self._on_add_service()
+
+    def _draft(self) -> _ServiceDraft | None:
+        return self._drafts.get(self._current_service_id)
+
+    def _populate_services(self, selected_id: str | None) -> None:
+        self.service_list.blockSignals(True)
+        self.service_list.clear()
+        for service_id in self._service_order:
+            item = QListWidgetItem()
+            item.setData(Qt.UserRole, service_id)
+            self.service_list.addItem(item)
+        self._refresh_service_titles()
+        row = self._service_order.index(selected_id) if selected_id in self._service_order else -1
+        self.service_list.setCurrentRow(row)
+        self.service_list.blockSignals(False)
+        self._on_service_selected(self.service_list.currentItem())
+
+    def _refresh_service_titles(self) -> None:
+        for index, service_id in enumerate(self._service_order):
+            item = self.service_list.item(index)
+            name = self._drafts[service_id].name.strip() or "未命名服务"
+            suffix = " · 当前使用" if service_id == self._active_service_id else ""
+            item.setText(name + suffix)
+            item.setToolTip(name + suffix)
+        if self._active_service_id in self._drafts and self._active_model:
+            name = self._drafts[self._active_service_id].name.strip() or "未命名服务"
+            self.active_model_label.setText(f"当前使用：{name} / {self._active_model}")
+        else:
+            self.active_model_label.setText("当前使用：未选择")
+
+    def _on_service_selected(self, item: QListWidgetItem | None, previous=None) -> None:
+        self._generation += 1
+        self._current_service_id = item.data(Qt.UserRole) if item else None
+        draft = self._draft()
+        self._loading_editor = True
+        self.editor.setEnabled(draft is not None)
+        self.service_name_edit.setText(draft.name if draft else "")
+        self.base_url_edit.setText(draft.base_url if draft else "")
+        self.api_key_edit.setText(draft.api_key if draft else "")
+        self.timeout_edit.setText(draft.timeout_text if draft else str(DEFAULT_TIMEOUT))
+        self._refresh_candidates()
+        self._refresh_registered()
+        self._loading_editor = False
+        self._set_detecting(False)
+        self.remove_service_button.setEnabled(draft is not None)
+        if self._registry_load_error:
+            self.status_label.setText(f"模型配置读取失败：{self._registry_load_error}。原数据保留；可点击“重新配置”建立新配置。")
+        else:
+            self.status_label.setText(draft.status if draft else "点击“新增服务”开始配置。")
+
+    def _on_add_service(self) -> None:
+        replacing_corrupt = self._registry_load_error is not None
+        self._registry_load_error = None
+        self.add_service_button.setText("新增服务")
+        draft = _ServiceDraft(uuid.uuid4().hex, f"新服务 {len(self._service_order) + 1}")
+        if replacing_corrupt:
+            draft.status = "正在建立新配置；保存后将替换无法读取的旧配置，取消则保留原数据。"
+        self._drafts[draft.id] = draft
+        self._service_order.append(draft.id)
+        self._populate_services(draft.id)
+
+    def _on_remove_service(self) -> None:
+        service_id = self._current_service_id
+        if service_id not in self._drafts:
+            return
+        row = self._service_order.index(service_id)
+        del self._drafts[service_id]
+        self._service_order.remove(service_id)
+        if self._active_service_id == service_id:
+            self._active_service_id = self._active_model = None
+        selected = self._service_order[min(row, len(self._service_order) - 1)] if self._service_order else None
+        self._populate_services(selected)
+
+    def _on_name_changed(self) -> None:
+        if not self._loading_editor and (draft := self._draft()) is not None:
+            draft.name = self.service_name_edit.text()
+            self._refresh_service_titles()
+
+    def _on_timeout_changed(self) -> None:
+        if not self._loading_editor and (draft := self._draft()) is not None:
+            draft.timeout_text = self.timeout_edit.text()
+
+    def _connection(self) -> tuple[str, str]:
+        return self.base_url_edit.text(), self.api_key_edit.text()
+
+    def _on_connection_changed(self) -> None:
+        draft = self._draft()
+        if self._loading_editor or draft is None:
+            return
+        draft.base_url, draft.api_key = self._connection()
+        draft.discovered, draft.candidate, draft.discovered_connection = [], "", None
+        draft.status = "连接已更改，请重新检测候选模型。已注册模型与当前选择保持不变。"
+        self._generation += 1
+        self._set_detecting(False)
+        self._refresh_candidates()
+        self.status_label.setText(draft.status)
+        self._update_model_buttons()
+
+    def _timeout(self, draft: _ServiceDraft | None = None) -> float:
+        draft = draft or self._draft()
+        raw = draft.timeout_text.strip() if draft else ""
+        try:
+            timeout = float(raw) if raw else DEFAULT_TIMEOUT
+        except ValueError:
+            timeout = 0.0
+        if not math.isfinite(timeout) or timeout <= 0:
+            raise ConfigurationError(f"服务“{draft.name if draft else ''}”的超时时间必须是正数。")
+        return timeout
+
+    def _on_detect(self) -> None:
+        draft = self._draft()
+        if self._closed or self._detection_busy or draft is None:
+            return
+        self._generation += 1
+        connection = self._connection()
+        try:
+            normalize_base_url(connection[0].strip())
+            if not connection[1].strip():
+                raise ConfigurationError("请填写 API Token。")
+            timeout = self._timeout(draft)
+        except ConfigurationError as exc:
+            draft.status = f"无法检测：{exc}"
+            self.status_label.setText(draft.status)
+            return
+        worker = _DiscoveryWorker(self._generation, draft.id, connection, timeout, self._discoverer)
+        worker.signals.finished.connect(self._on_discovery_finished)
+        self._workers[self._generation] = worker
+        self.status_label.setText("正在获取模型列表…")
+        self._set_detecting(True)
+        Thread(target=worker.run, name=f"model-discovery-{self._generation}", daemon=True).start()
+
+    def _set_detecting(self, busy: bool) -> None:
+        self._detection_busy = busy
+        self.detect_button.setEnabled(not busy and self._draft() is not None)
+        self.detect_button.setText("检测中…" if busy else "检测模型")
+        self._update_model_buttons()
+
+    @Slot(int, str, object, object, object)
+    def _on_discovery_finished(self, generation: int, service_id: str,
+                               connection: tuple[str, str], models: list[str] | None,
+                               error: str | None) -> None:
+        self._workers.pop(generation, None)
+        if (self._closed or generation != self._generation
+                or service_id != self._current_service_id or connection != self._connection()):
+            return
+        draft = self._draft()
+        self._set_detecting(False)
+        if error is not None:
+            draft.status = f"无法获取模型列表：{error}"
+        else:
+            previous = draft.candidate
+            draft.discovered = models or []
+            draft.discovered_connection = connection
+            draft.candidate = previous if previous in draft.discovered else ""
+            self._refresh_candidates()
+            draft.status = (f"已获取 {len(models)} 个模型。请选择并添加到已注册模型。" if models
+                            else "接口未返回可选模型，请确认服务是否支持模型列表接口。")
+        self.status_label.setText(draft.status)
+        self._update_model_buttons()
+
+    def _refresh_candidates(self) -> None:
+        draft = self._draft()
+        self.model_combo.blockSignals(True)
+        self.model_combo.clear()
+        if draft:
+            self.model_combo.addItems(draft.discovered)
+            self.model_combo.setCurrentIndex(self.model_combo.findText(draft.candidate) if draft.candidate else -1)
+        self.model_combo.setEnabled(bool(draft and draft.discovered))
+        self.model_combo.blockSignals(False)
+
+    def _on_candidate_changed(self) -> None:
+        if not self._loading_editor and (draft := self._draft()) is not None:
+            draft.candidate = self.model_combo.currentText() if self.model_combo.currentIndex() >= 0 else ""
+        self._update_model_buttons()
+
+    def _selected_model(self) -> str | None:
+        item = self.registered_models_list.currentItem()
+        return item.data(Qt.UserRole) if item else None
+
+    def _refresh_registered(self, selected: str | None = None) -> None:
+        selected = selected or self._selected_model()
+        self.registered_models_list.blockSignals(True)
+        self.registered_models_list.clear()
+        draft = self._draft()
+        if draft:
+            for model in draft.models:
+                active = draft.id == self._active_service_id and model == self._active_model
+                item = QListWidgetItem(model + (" · 当前使用" if active else ""))
+                item.setData(Qt.UserRole, model)
+                item.setToolTip(model + (" · 当前使用" if active else ""))
+                self.registered_models_list.addItem(item)
+            self.registered_models_list.setCurrentRow(draft.models.index(selected) if selected in draft.models else -1)
+        self.registered_models_list.blockSignals(False)
+        self._update_model_buttons()
+
+    def _update_model_buttons(self, *_) -> None:
+        draft = self._draft()
+        candidate = self.model_combo.currentText() if self.model_combo.currentIndex() >= 0 else ""
+        self.add_model_button.setEnabled(bool(
+            draft and candidate and candidate not in draft.models
+            and draft.discovered_connection == self._connection() and not self._detection_busy
+        ))
+        selected = self._selected_model()
+        self.remove_model_button.setEnabled(bool(draft and selected))
+        already_active = draft and draft.id == self._active_service_id and selected == self._active_model
+        self.use_model_button.setEnabled(bool(draft and selected and not already_active))
+
+    def _on_add_model(self) -> None:
+        draft = self._draft()
+        candidate = self.model_combo.currentText() if self.model_combo.currentIndex() >= 0 else ""
+        if (draft and candidate and candidate not in draft.models
+                and draft.discovered_connection == self._connection()):
+            draft.models.append(candidate)
+            self.models_section.set_expanded(True)
+            self._refresh_registered(candidate)
+
+    def _on_remove_model(self) -> None:
+        draft, model = self._draft(), self._selected_model()
+        if draft is None or model not in draft.models:
+            return
+        draft.models.remove(model)
+        if draft.id == self._active_service_id and model == self._active_model:
+            self._active_service_id = self._active_model = None
+        self._refresh_registered()
+        self._refresh_service_titles()
+
+    def _service_from_draft(self, draft: _ServiceDraft, *, require_connection: bool) -> ModelService:
+        name = draft.name.strip()
+        if not name:
+            raise ConfigurationError("请为服务填写名称。")
+        base_url = draft.base_url.strip()
+        if base_url or require_connection:
+            try:
+                base_url = normalize_base_url(base_url)
+            except ConfigurationError:
+                if require_connection:
+                    raise ConfigurationError(f"服务“{name}”的地址无效，请填写完整的 HTTP 或 HTTPS 地址。")
+        if require_connection and not draft.api_key.strip():
+            raise ConfigurationError(f"请填写服务“{name}”的 API Token 后再使用模型。")
+        return ModelService(draft.id, name, base_url, draft.api_key.strip(),
+                            tuple(draft.models), self._timeout(draft))
+
+    def _on_use_model(self) -> None:
+        draft, model = self._draft(), self._selected_model()
+        if draft is None or model is None:
+            return
+        try:
+            service = self._service_from_draft(draft, require_connection=True)
+            ModelRegistry((service,), draft.id, model).validate()
+        except ConfigurationError as exc:
+            QMessageBox.warning(self, "无法使用模型", str(exc))
+            return
+        self._active_service_id, self._active_model = draft.id, model
+        self._refresh_registered(model)
+        self._refresh_service_titles()
 
     def _on_save(self) -> None:
-        """校验输入，合规则写回并关闭，不合规则提示且保持打开。"""
-        base_url = self.base_url_edit.text().strip()
-        model = self.model_edit.text().strip()
-        api_key = self.api_key_edit.text().strip()
-        timeout_text = self.timeout_edit.text().strip()
-
-        # 校验必填项
         try:
-            Settings(base_url, model, api_key).validate()
+            if self._registry_load_error:
+                raise ConfigurationError("模型配置未能读取，原数据尚未修改。请先点击“重新配置”建立新配置，或取消。")
+            services = tuple(self._service_from_draft(
+                self._drafts[service_id], require_connection=service_id == self._active_service_id,
+            ) for service_id in self._service_order)
+            registry = ModelRegistry(services, self._active_service_id, self._active_model)
+            registry.validate()
         except ConfigurationError as exc:
             QMessageBox.warning(self, "设置无效", str(exc))
             return
-
-        # 超时为可选：清空输入框即使用默认值；否则须为正的有限数（拒绝 nan / inf / 非正数）
-        if not timeout_text:
-            timeout = DEFAULT_TIMEOUT
-        else:
-            try:
-                timeout = float(timeout_text)
-            except ValueError:
-                timeout = None
-            if timeout is None or not math.isfinite(timeout) or timeout <= 0:
-                QMessageBox.warning(self, "设置无效", "超时时间必须是正数。")
-                return
-
-        Settings(base_url, model, api_key, timeout).save(self._qsettings)
+        family = self.font_combo.currentFont().family() if self.font_combo.currentIndex() >= 0 else ""
+        preferences = Preferences(family, self.size_combo.currentText(), self.grammar_checkbox.isChecked())
+        registry.save(self._qsettings)
+        preferences.save(self._qsettings)
+        self._qsettings.sync()
         self.accept()
+
+    def accept(self) -> None:
+        self._closed = True
+        self._generation += 1
+        super().accept()
+
+    def reject(self) -> None:
+        self._closed = True
+        self._generation += 1
+        super().reject()
+
+    def closeEvent(self, event: QCloseEvent) -> None:
+        self._closed = True
+        self._generation += 1
+        super().closeEvent(event)

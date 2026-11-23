@@ -93,8 +93,9 @@ def app_env(client, qtbot):
     coordinator = TaskCoordinator(service)
     window = MainWindow()
     window.attach_coordinator(coordinator)
-    # 追问流程依赖已完成的语法解析，而语法门控默认关闭，故通过窗口开关开启。
-    window.grammar_checkbox.setChecked(True)
+    # 追问流程依赖已完成的语法解析，故应用已保存的语法偏好。
+    window._qsettings.setValue("grammar_enabled", True)
+    window.set_config_complete(True)
     qtbot.addWidget(window)
     yield window, coordinator, client
     coordinator.shutdown()

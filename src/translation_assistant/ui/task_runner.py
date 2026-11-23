@@ -41,15 +41,20 @@ class _RequestWorker(QObject):
     """
 
     finished = Signal(object, object)  # RequestToken, payload(结果或异常)
+    progress = Signal(object, str)
 
-    def __init__(self, token: RequestToken, func: Callable[[], object]) -> None:
+    def __init__(self, token: RequestToken, func: Callable[[], object], progressive=None) -> None:
         super().__init__()
         self._token = token
         self._func = func
+        self._progressive = progressive
 
     def run_in_thread(self) -> None:
         try:
-            result = self._func()
+            if self._progressive is not None:
+                result = self._progressive(lambda text: self.progress.emit(self._token, text))
+            else:
+                result = self._func()
         except BaseException as exc:  # 任意失败都需回传主线程，不在此吞掉
             self.finished.emit(self._token, exc)
         else:
@@ -60,6 +65,7 @@ class TaskCoordinator(QObject):
     """任务协调器：管理工作线程、状态、重试与请求身份检查。"""
 
     snapshot_changed = Signal(object)  # TaskSnapshot
+    translation_preview = Signal(str, str)
     follow_up_started = Signal(object)  # RequestToken
     follow_up_finished = Signal(object, str)  # RequestToken, answer
     follow_up_failed = Signal(object, str)  # RequestToken, error_message
@@ -127,7 +133,7 @@ class TaskCoordinator(QObject):
         token = RequestToken(
             task_id, "translation", self._translation_attempt, None, self._context_revision
         )
-        self._spawn(token, lambda: self._service.translate(task_id, source))
+        self._spawn_translation(token, source)
         return task_id
 
     def retry_translation(self) -> None:
@@ -146,7 +152,7 @@ class TaskCoordinator(QObject):
             None,
             self._context_revision,
         )
-        self._spawn(token, lambda: self._service.translate(self._task_id, self._source))
+        self._spawn_translation(token, self._source)
 
     def retry_analysis(self) -> None:
         if self._shutdown or self._task_id is None or self._translation is None:
@@ -247,13 +253,52 @@ class TaskCoordinator(QObject):
         """停止接收新结果；在途响应将被丢弃，工作线程自然收尾。"""
         self._shutdown = True
 
+    def stop_waiting(self) -> None:
+        """Invalidate callbacks; a provider may still finish the accepted request."""
+        if self._shutdown:
+            return
+        self._translation_attempt += 1
+        self._analysis_attempt += 1
+        self._follow_up_attempt += 1
+        self._context_revision += 1
+        self._phase = "ready" if self._translation is not None else "idle"
+        self._error_code = None
+        self._error_message = None
+        self._emit_snapshot()
+
+    def clear(self) -> None:
+        """Clear the reading task; late callbacks no longer have a matching ID."""
+        if self._shutdown:
+            return
+        self._task_id = None
+        self._source = ""
+        self._translation = None
+        self._analysis = None
+        self._selected_sentence_id = None
+        self._context_revision += 1
+        self._follow_up_history = {}
+        self._error_code = None
+        self._error_message = None
+        self._phase = "idle"
+        self._emit_snapshot()
+
     # ------------------------------------------------------------------
     # 工作线程
     # ------------------------------------------------------------------
 
-    def _spawn(self, token: RequestToken, func: Callable[[], object]) -> None:
-        worker = _RequestWorker(token, func)
+    def _spawn_translation(self, token: RequestToken, source: str) -> None:
+        progressive = getattr(self._service, "translate_progress", None)
+        operation = (lambda emit: progressive(token.task_id, source, emit)) if callable(progressive) else None
+        self._spawn(token, lambda: self._service.translate(token.task_id, source), operation)
+
+    def _on_translation_preview(self, token: RequestToken, text: str) -> None:
+        if self._phase == "translating" and self._token_is_current(token):
+            self.translation_preview.emit(token.task_id, text)
+
+    def _spawn(self, token: RequestToken, func: Callable[[], object], progressive=None) -> None:
+        worker = _RequestWorker(token, func, progressive)
         worker.finished.connect(self._on_request_finished)
+        worker.progress.connect(self._on_translation_preview)
         self._workers[token] = worker
         self._inflight.add(token)
         thread = threading.Thread(target=worker.run_in_thread, daemon=True)

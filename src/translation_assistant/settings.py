@@ -48,6 +48,13 @@ class Settings:
 
     @classmethod
     def load(cls, qsettings: QSettings) -> "Settings":
+        """统一经过注册表的激活校验，包括旧配置的只读迁移。"""
+        from translation_assistant.model_registry import ModelRegistry
+
+        return ModelRegistry.load(qsettings).current_settings()
+
+    @classmethod
+    def _load_legacy(cls, qsettings: QSettings) -> "Settings":
         """从 QSettings 读取配置。``timeout`` 缺失或非法时用 ``DEFAULT_TIMEOUT``。"""
         timeout_raw = qsettings.value("timeout")
         try:
