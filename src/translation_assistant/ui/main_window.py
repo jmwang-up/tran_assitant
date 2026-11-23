@@ -8,7 +8,8 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QSettings, Signal
+from PySide6.QtCore import QEvent, QObject, QSettings, Signal
+from PySide6.QtGui import QKeyEvent, QKeySequence
 from PySide6.QtWidgets import (
     QCheckBox,
     QHBoxLayout,
@@ -120,6 +121,25 @@ class MainWindow(QMainWindow):
         self.grammar_checkbox.setChecked(
             self._qsettings.value("grammar_enabled", False, type=bool)
         )
+
+        # 粘贴到输入框即触发翻译（手动按钮仍可用）
+        self.input_box.installEventFilter(self)
+
+    def eventFilter(self, widget: QObject, event: QEvent) -> bool:
+        """拦截输入框的粘贴动作并触发翻译，其余事件交回默认处理。
+
+        Qt 没有专门的粘贴事件；Ctrl+V（及平台等价键）以按键事件到达。这里在
+        ``KeyRelease`` 时处理，此刻粘贴文本已写入输入框，因此可直接读取内容。
+        """
+        if (
+            widget is self.input_box
+            and isinstance(event, QKeyEvent)
+            and event.type() == QEvent.KeyRelease
+            and event.matches(QKeySequence.StandardKey.Paste)
+        ):
+            self._on_submit()
+            return True
+        return super().eventFilter(widget, event)
 
     def _on_submit(self) -> None:
         text = self.input_box.toPlainText()

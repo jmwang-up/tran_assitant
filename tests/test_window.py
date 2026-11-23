@@ -275,3 +275,34 @@ def test_result_view_grammar_off_hint(qtbot):
     snapshot = _ready_snapshot_without_analysis()  # 仅译文、无解析
     view.render(snapshot)
     assert "已关闭" in view._grammar_container.layout().itemAt(0).widget().text()
+
+
+# ---------------------------------------------------------------------------
+# 粘贴即翻译
+# ---------------------------------------------------------------------------
+
+
+def test_paste_event_triggers_translation(qtbot):
+    # Qt has no ClipboardPaste event; a paste reaches input_box as Ctrl+V. The
+    # KeyRelease is used because by then the pasted text has been inserted.
+    from PySide6.QtCore import QEvent, Qt
+    from PySide6.QtGui import QKeyEvent
+    window = MainWindow()
+    qtbot.addWidget(window)
+    window.input_box.setPlainText("One. Two.")
+    paste = QKeyEvent(QEvent.KeyRelease, Qt.Key_V, Qt.ControlModifier)
+    with qtbot.waitSignal(window.submit_requested) as blocker:
+        window.eventFilter(window.input_box, paste)
+    assert blocker.args == ["One. Two."]
+
+
+def test_paste_blank_text_does_not_submit(qtbot):
+    from PySide6.QtCore import QEvent, Qt
+    from PySide6.QtGui import QKeyEvent
+    window = MainWindow()
+    qtbot.addWidget(window)
+    window.input_box.setPlainText("   \n  ")
+    paste = QKeyEvent(QEvent.KeyRelease, Qt.Key_V, Qt.ControlModifier)
+    with qtbot.assertNotEmitted(window.submit_requested):
+        window.eventFilter(window.input_box, paste)
+    assert "请输入英文内容" in window.status_label.text()
