@@ -8,6 +8,8 @@
 
 from __future__ import annotations
 
+import math
+
 from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import (
     QDialog,
@@ -87,13 +89,12 @@ class SettingsDialog(QDialog):
             QMessageBox.warning(self, "设置无效", str(exc))
             return
 
-        # 校验超时为正数
+        # 校验超时为正的有限数（拒绝 nan / inf / 非正数）
         try:
             timeout = float(timeout_text)
         except ValueError:
-            QMessageBox.warning(self, "设置无效", "超时时间必须是正数。")
-            return
-        if timeout <= 0:
+            timeout = None
+        if timeout is None or not math.isfinite(timeout) or timeout <= 0:
             QMessageBox.warning(self, "设置无效", "超时时间必须是正数。")
             return
 

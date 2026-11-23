@@ -6,7 +6,10 @@ settings_dialog.py 实现编写，驱动 TDD。
 
 from __future__ import annotations
 
+from unittest.mock import patch
+
 from PySide6.QtCore import QSettings
+from PySide6.QtWidgets import QDialog
 
 from translation_assistant.settings import Settings
 from translation_assistant.ui.settings_dialog import SettingsDialog
@@ -35,7 +38,11 @@ def test_dialog_rejects_empty_required_fields(qtbot):
     dialog.base_url_edit.setText("")
     dialog.model_edit.setText("test-model")
     dialog.api_key_edit.setText("test-key")
-    dialog.save_button.click()
-    # 不应落盘，且对话框不关闭（仍可见）
+    dialog.show()
+    with patch("translation_assistant.ui.settings_dialog.QMessageBox.warning") as mock_warning:
+        dialog.save_button.click()
+    mock_warning.assert_called_once()
+    # 不应落盘，且对话框不关闭（仍可见、结果非 Accepted）
     assert Settings.load(qs).base_url == ""
-    assert dialog.isVisible() or dialog.isVisibleTo(dialog.parent()) or not dialog.done
+    assert dialog.isVisible()
+    assert dialog.result() != QDialog.Accepted
