@@ -2,10 +2,12 @@
 from pathlib import Path
 
 src = Path(SPECPATH).resolve().parent / "src"
+icon = src / "translation_assistant" / "ui" / "application.ico"
 
 a = Analysis(
     [str(src / "translation_assistant" / "__main__.py")],
     pathex=[str(src)],
+    datas=[(str(icon), "translation_assistant/ui")],
 )
 pyz = PYZ(a.pure)
 
@@ -17,6 +19,7 @@ exe = EXE(
     name="translation_assistant",
     console=False,
     upx=False,
+    icon=str(icon),
 )
 
 coll = COLLECT(

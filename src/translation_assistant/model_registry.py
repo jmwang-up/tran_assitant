@@ -30,6 +30,8 @@ class ModelService:
     api_key: str
     models: tuple[str, ...] = ()
     timeout: float = DEFAULT_TIMEOUT
+    discovered_models: tuple[str, ...] = ()
+    selected_model: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,9 +62,13 @@ class ModelRegistry:
             required = ("id", "name", "base_url", "api_key", "models", "timeout")
             if not isinstance(item, dict) or any(key not in item for key in required) or not isinstance(item["models"], list):
                 raise ConfigurationError("模型服务注册表中的服务结构无效")
+            discovered_models = item.get("discovered_models", [])
+            if not isinstance(discovered_models, list):
+                raise ConfigurationError("模型服务注册表中的检测模型列表无效")
             services.append(ModelService(
                 id=item["id"], name=item["name"], base_url=item["base_url"], api_key=item["api_key"],
                 models=tuple(item["models"]), timeout=item["timeout"],
+                discovered_models=tuple(discovered_models), selected_model=item.get("selected_model", ""),
             ))
         registry = cls(tuple(services), active[0], active[1])
         registry.validate()
@@ -133,6 +139,18 @@ class ModelRegistry:
                 raise ConfigurationError("已注册模型必须是非空文本模型名组成的列表")
             if len(set(service.models)) != len(service.models):
                 raise ConfigurationError("同一模型服务内的模型名不能重复")
+            if not isinstance(service.discovered_models, tuple) or any(
+                not isinstance(model, str) or not model.strip() for model in service.discovered_models
+            ):
+                raise ConfigurationError("检测模型必须是非空文本模型名组成的列表")
+            if len(set(service.discovered_models)) != len(service.discovered_models):
+                raise ConfigurationError("同一模型服务内的检测模型名不能重复")
+            if not isinstance(service.selected_model, str) or (
+                service.selected_model
+                and service.selected_model not in service.models
+                and service.selected_model not in service.discovered_models
+            ):
+                raise ConfigurationError("所选模型必须引用此服务的已注册模型或检测模型")
             try:
                 valid_timeout = type(service.timeout) in (int, float) and math.isfinite(service.timeout) and service.timeout > 0
             except OverflowError:

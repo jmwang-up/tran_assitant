@@ -244,3 +244,32 @@ OpenAI 兼容 Chat Completions 协议）后，单独进行真实翻译、解析�
 SHA-256：`aa25d7bb06e5b021381c99072d02b3b7d46877c055944a45c86bb03b0bb52662`。
 
 解压后双击 EXE，保留 `_internal`，无需安装 Python。首次运行按正常逻辑在 Windows 用户目录打开或创建本机账号库；启动检查没有注册虚拟账号，也没有访问模型或写入翻译记录。真实服务质量、其他 Windows 版本、多档缩放和完整人工业务流程仍不以此次启动检查替代。
+
+## 十四、第八轮模型设置反馈修复与 Windows 更新包
+
+日期：2026-11-23。用户试用 Windows 版后反馈模型无法启用、检测结果未记忆及默认图标问题。已复现，执行契约见 [模型修复计划](superpowers/plans/2026-11-23-model-selection-cache-and-icon.md)。
+
+### 已修复与行为
+
+- 从检测结果直接选择后“设为当前使用”可用；明确点击时完成验证、注册与激活，保存才更新实际客户端和主窗口提示。注册列表与候选框以最后一次选择同步。
+- 模型目录和所选项作为服务的可选字段持久化，旧 JSON 仍可读取。重新打开不发网络检测，URL/Token 改变后只清空该服务检测缓存，关闭/切换服务的迟到结果仍被隔离。
+- 未保存的候选选择不擅自激活；取消不写入；保存失败不启用未落盘配置。空待选项重开时可回显现有激活模型，界面明确区分“当前正在使用”。
+- 未保存过列表的旧服务提示检测一次再保存，避免空列表误称“无需检测”。
+- Qt QApplication 及 Windows EXE 使用同一蓝色书本 ICO，内含 16–256px 七种尺寸，并作为安装/冻结资源收集。
+
+### 验证证据
+
+- Linux 最终完整回归 `QT_QPA_PLATFORM=offscreen XDG_CONFIG_HOME=/tmp/tran-final-model-fix-all .venv/bin/python -m pytest -q -p no:cacheprovider`，**425 passed，退出码 0**。本地 HTTP 回归只绑定 127.0.0.1，验证时允许回环端口。
+- Windows Python 3.12.10 x64 / PySide6 6.12.0 完整回归 **425 passed，退出码 0**，继续隔离测试注册表及 offscreen 字体。新增 31 项涵盖直接启用、保存重开、缓存校验/旧版本兼容、选择同步、失败不注册、取消与图标。
+- 本地模拟服务使用实际 HTTP 客户端完成一次 GET `/v1/models`、一次 beta 翻译、重开设置后一次 alpha 翻译；第二次不再检测，主窗口显示正式中文译文，配置状态完整。
+- 独立审查选择身份、验证后原子草稿修改、服务切换/过期回调、版本兼容及冻结图标路径；无阻断问题。连接变化提示已修正，正常重开没有待选项时回显当前模型。
+- 原生 PyInstaller 重建完成。读取 PE 图标资源，七张内嵌图像的散列与 ICO 帧一致，冻结后的 ICO 与源文件一致。最终 ZIP 下载副本解压后 `smoke_windows.py --require-icon` 返回本机账号窗口、`window_icon_present: true`、退出码 0。
+- ZIP 全 CRC 及 SHA-256 验证通过，173 个文件条目、47,518,203 字节，没有用户配置或数据库；`git diff --check` 通过。
+
+### 交付
+
+修复版：`C:\Users\jiami\Downloads\translation_assistant-windows-x64-20261123-fix1.zip`，旧包未覆盖。项目 `dist/translation_assistant-windows-x64.zip` 是同一修复包。
+
+SHA-256：`4d298f18ff6c1d73c862cd529c45629090f87cf4c6d28661b57fe582c4c4c3f3`。
+
+示例窗口图见 `settings-direct-model-use.png` / `settings-saved-models.png` / `application-icon.png`（`work/screenshots/`）。更新时先退出旧程序，完整解压后运行新 EXE；账号与历史继续沿用。旧检测结果若未落盘需在新版中检测并保存一次。未使用用户凭据请求真实供应商。

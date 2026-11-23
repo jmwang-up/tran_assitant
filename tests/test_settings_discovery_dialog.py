@@ -188,13 +188,14 @@ def test_changing_connection_invalidates_candidates_and_keeps_registered_active_
     Settings("https://api.example.com/v1", "stored-model", "token").save(settings)
     dialog = _dialog(qtbot, settings)
     dialog.api_key_edit.setText("new-token")
-    assert dialog.model_combo.count() == 0
+    assert [dialog.model_combo.itemText(i) for i in range(dialog.model_combo.count())] == ["stored-model"]
     assert dialog.registered_models_list.count() == 1
     with patch("translation_assistant.ui.settings_dialog.QMessageBox.warning") as warning:
         dialog.save_button.click()
     warning.assert_not_called()
     assert Settings.load(settings).api_key == "new-token"
     assert Settings.load(settings).model == "stored-model"
+    assert ModelRegistry.load(settings).services[0].discovered_models == ()
 
 
 def test_detection_runs_in_background_and_newest_request_wins(qtbot, settings, blocking):

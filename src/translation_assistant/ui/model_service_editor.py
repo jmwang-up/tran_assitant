@@ -43,7 +43,7 @@ class ModelServiceEditor(QWidget):
         self.model_combo = QComboBox()
         self.model_combo.setObjectName("model-combo")
         self.model_combo.setEditable(False)
-        self.model_combo.setPlaceholderText("检测后选择要注册的模型")
+        self.model_combo.setPlaceholderText("选择模型后设为当前使用")
         self.model_combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
         self.model_combo.setMinimumContentsLength(12)
         self.add_model_button = QPushButton("添加模型")
@@ -58,6 +58,9 @@ class ModelServiceEditor(QWidget):
         layout.addWidget(self.connection_section)
 
         self.models_section = CollapsibleSection("已注册模型", "registered-models-section")
+        self.models_section.content_layout.addWidget(text_label(
+            "上方选中的模型可直接设为当前使用，会自动加入此列表；点击保存后应用。"
+        ))
         self.registered_models_list = QListWidget()
         self.registered_models_list.setObjectName("registered-models-list")
         self.registered_models_list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)

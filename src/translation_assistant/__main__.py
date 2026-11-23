@@ -22,6 +22,7 @@ from translation_assistant.ui.main_window import MainWindow
 from translation_assistant.ui.settings_dialog import SettingsDialog
 from translation_assistant.accounts import AccountError, AccountStore
 from translation_assistant.user_session import DesktopController
+from translation_assistant.ui.app_icon import application_icon
 
 
 class _NotConfiguredClient:
@@ -104,6 +105,7 @@ def _open_settings(qsettings: QSettings, service: AnalysisService, window: MainW
 
 def main() -> int:
     app = QApplication.instance() or QApplication(sys.argv)
+    app.setWindowIcon(application_icon())
     app.setApplicationName("translation-assistant")
     app.setQuitOnLastWindowClosed(False)
     root = Path(QStandardPaths.writableLocation(QStandardPaths.AppLocalDataLocation)) / "local-accounts"

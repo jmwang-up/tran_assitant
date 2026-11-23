@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 import uuid
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from threading import Thread
 
 from PySide6.QtCore import QObject, QSettings, Qt, Signal, Slot
@@ -41,7 +41,7 @@ class _ServiceDraft:
     discovered: list[str] = field(default_factory=list)
     discovered_connection: tuple[str, str] | None = None
     candidate: str = ""
-    status: str = "填写服务地址与 Token 后检测模型，再添加到已注册模型。"
+    status: str = "填写地址和 Token 后检测模型，选择模型并设为当前使用，保存后即可翻译。"
 
 
 class _DiscoverySignals(QObject):
@@ -250,7 +250,7 @@ class SettingsDialog(QDialog):
         self.detect_button.clicked.connect(self._on_detect)
         self.model_combo.currentIndexChanged.connect(self._on_candidate_changed)
         self.add_model_button.clicked.connect(self._on_add_model)
-        self.registered_models_list.currentItemChanged.connect(self._update_model_buttons)
+        self.registered_models_list.currentItemChanged.connect(self._on_registered_selected)
         self.use_model_button.clicked.connect(self._on_use_model)
         self.remove_model_button.clicked.connect(self._on_remove_model)
 
@@ -293,9 +293,11 @@ class SettingsDialog(QDialog):
         for service in registry.services:
             draft = _ServiceDraft(
                 service.id, service.name, service.base_url, service.api_key, str(service.timeout),
-                list(service.models), list(service.models), (service.base_url, service.api_key),
-                registry.active_model if service.id == registry.active_service_id else "",
-                "已载入注册模型；检测仅更新候选列表，不会改变当前使用的模型。",
+                list(service.models), list(service.discovered_models), (service.base_url, service.api_key),
+                service.selected_model or (registry.active_model if service.id == registry.active_service_id else ""),
+                ("已载入保存的模型列表，无需重复检测。选中后设为当前使用并保存；检测按钮可刷新列表。"
+                 if service.models or service.discovered_models else
+                 "此服务尚无已保存的模型列表。请检测一次，选中模型并设为当前使用，最后保存。"),
             )
             self._drafts[draft.id] = draft
             self._service_order.append(draft.id)
@@ -344,7 +346,7 @@ class SettingsDialog(QDialog):
         self.api_key_edit.setText(draft.api_key if draft else "")
         self.timeout_edit.setText(draft.timeout_text if draft else str(DEFAULT_TIMEOUT))
         self._refresh_candidates()
-        self._refresh_registered()
+        self._refresh_registered(draft.candidate if draft else None)
         self._loading_editor = False
         self._set_detecting(False)
         self.remove_service_button.setEnabled(draft is not None)
@@ -394,10 +396,11 @@ class SettingsDialog(QDialog):
             return
         draft.base_url, draft.api_key = self._connection()
         draft.discovered, draft.candidate, draft.discovered_connection = [], "", None
-        draft.status = "连接已更改，请重新检测候选模型。已注册模型与当前选择保持不变。"
+        draft.status = "连接已更改，检测缓存和待选项已清空。已注册模型和当前使用项保留；可重新选择，或检测新列表。"
         self._generation += 1
         self._set_detecting(False)
         self._refresh_candidates()
+        self._refresh_registered("")
         self.status_label.setText(draft.status)
         self._update_model_buttons()
 
@@ -456,9 +459,10 @@ class SettingsDialog(QDialog):
             previous = draft.candidate
             draft.discovered = models or []
             draft.discovered_connection = connection
-            draft.candidate = previous if previous in draft.discovered else ""
+            draft.candidate = previous if previous in self._known_models(draft) else ""
             self._refresh_candidates()
-            draft.status = (f"已获取 {len(models)} 个模型。请选择并添加到已注册模型。" if models
+            self._refresh_registered(draft.candidate)
+            draft.status = (f"已获取 {len(models)} 个模型。选中后可直接设为当前使用，最后保存。" if models
                             else "接口未返回可选模型，请确认服务是否支持模型列表接口。")
         self.status_label.setText(draft.status)
         self._update_model_buttons()
@@ -468,14 +472,28 @@ class SettingsDialog(QDialog):
         self.model_combo.blockSignals(True)
         self.model_combo.clear()
         if draft:
-            self.model_combo.addItems(draft.discovered)
+            self.model_combo.addItems(self._known_models(draft))
             self.model_combo.setCurrentIndex(self.model_combo.findText(draft.candidate) if draft.candidate else -1)
-        self.model_combo.setEnabled(bool(draft and draft.discovered))
+        self.model_combo.setEnabled(bool(draft and self._known_models(draft)))
         self.model_combo.blockSignals(False)
 
     def _on_candidate_changed(self) -> None:
         if not self._loading_editor and (draft := self._draft()) is not None:
             draft.candidate = self.model_combo.currentText() if self.model_combo.currentIndex() >= 0 else ""
+            self._refresh_registered(draft.candidate)
+        self._update_model_buttons()
+
+    @staticmethod
+    def _known_models(draft: _ServiceDraft) -> list[str]:
+        discovered = draft.discovered if draft.discovered_connection == (draft.base_url, draft.api_key) else []
+        return list(dict.fromkeys([*discovered, *draft.models]))
+
+    def _on_registered_selected(self, *_args) -> None:
+        if not self._loading_editor and (draft := self._draft()) is not None:
+            model = self._selected_model()
+            if model is not None:
+                draft.candidate = model
+                self._refresh_candidates()
         self._update_model_buttons()
 
     def _selected_model(self) -> str | None:
@@ -483,10 +501,11 @@ class SettingsDialog(QDialog):
         return item.data(Qt.UserRole) if item else None
 
     def _refresh_registered(self, selected: str | None = None) -> None:
-        selected = selected or self._selected_model()
+        draft = self._draft()
+        if selected is None:
+            selected = draft.candidate if draft else None
         self.registered_models_list.blockSignals(True)
         self.registered_models_list.clear()
-        draft = self._draft()
         if draft:
             for model in draft.models:
                 active = draft.id == self._active_service_id and model == self._active_model
@@ -507,8 +526,13 @@ class SettingsDialog(QDialog):
         ))
         selected = self._selected_model()
         self.remove_model_button.setEnabled(bool(draft and selected))
-        already_active = draft and draft.id == self._active_service_id and selected == self._active_model
-        self.use_model_button.setEnabled(bool(draft and selected and not already_active))
+        chosen = draft.candidate if draft else ""
+        already_active = draft and draft.id == self._active_service_id and chosen == self._active_model
+        self.use_model_button.setText("当前正在使用" if already_active else "设为当前使用")
+        self.use_model_button.setEnabled(bool(
+            draft and chosen and chosen in self._known_models(draft)
+            and not already_active and not self._detection_busy
+        ))
 
     def _on_add_model(self) -> None:
         draft = self._draft()
@@ -526,6 +550,9 @@ class SettingsDialog(QDialog):
         draft.models.remove(model)
         if draft.id == self._active_service_id and model == self._active_model:
             self._active_service_id = self._active_model = None
+        if draft.candidate not in self._known_models(draft):
+            draft.candidate = ""
+        self._refresh_candidates()
         self._refresh_registered()
         self._refresh_service_titles()
 
@@ -542,22 +569,33 @@ class SettingsDialog(QDialog):
                     raise ConfigurationError(f"服务“{name}”的地址无效，请填写完整的 HTTP 或 HTTPS 地址。")
         if require_connection and not draft.api_key.strip():
             raise ConfigurationError(f"请填写服务“{name}”的 API Token 后再使用模型。")
+        discovered = tuple(draft.discovered) if draft.discovered_connection == (draft.base_url, draft.api_key) else ()
+        candidate = draft.candidate if draft.candidate in self._known_models(draft) else ""
         return ModelService(draft.id, name, base_url, draft.api_key.strip(),
-                            tuple(draft.models), self._timeout(draft))
+                            tuple(draft.models), self._timeout(draft), discovered, candidate)
 
     def _on_use_model(self) -> None:
-        draft, model = self._draft(), self._selected_model()
-        if draft is None or model is None:
+        draft = self._draft()
+        model = draft.candidate if draft else ""
+        if (self._closed or self._detection_busy or draft is None
+                or not model or model not in self._known_models(draft)):
             return
         try:
             service = self._service_from_draft(draft, require_connection=True)
+            if model not in service.models:
+                service = replace(service, models=(*service.models, model))
             ModelRegistry((service,), draft.id, model).validate()
         except ConfigurationError as exc:
             QMessageBox.warning(self, "无法使用模型", str(exc))
             return
+        if model not in draft.models:
+            draft.models.append(model)
         self._active_service_id, self._active_model = draft.id, model
+        self.models_section.set_expanded(True)
         self._refresh_registered(model)
         self._refresh_service_titles()
+        draft.status = f"已选择 {model}，点击保存后用于翻译。模型列表会一并保存，无需再次检测。"
+        self.status_label.setText(draft.status)
 
     def _on_save(self) -> None:
         try:

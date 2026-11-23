@@ -13,7 +13,7 @@ from tempfile import TemporaryDirectory
 import time
 
 
-def smoke_executable(executable: Path, timeout: float = 30) -> dict:
+def smoke_executable(executable: Path, timeout: float = 30, *, require_icon: bool = False) -> dict:
     if sys.platform != "win32":
         raise RuntimeError("The frozen executable smoke check requires Windows.")
     executable = executable.resolve(strict=True)
@@ -31,6 +31,8 @@ def smoke_executable(executable: Path, timeout: float = 30) -> dict:
     user32.GetWindowTextW.restype = ctypes.c_int
     user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
     user32.PostMessageW.restype = wintypes.BOOL
+    user32.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+    user32.SendMessageW.restype = wintypes.LPARAM
 
     # An unrelated cwd verifies the bundle does not depend on the source folder.
     with TemporaryDirectory(prefix="translation-assistant-exe-smoke-") as working:
@@ -62,12 +64,16 @@ def smoke_executable(executable: Path, timeout: float = 30) -> dict:
                 login = next(((handle, title) for handle, title in windows if title == "本机账号"), None)
                 if login is not None:
                     handle, title = login
+                    icon_present = any(user32.SendMessageW(handle, 0x007F, size, 0) for size in (0, 1, 2))
+                    if require_icon and not icon_present:
+                        raise RuntimeError("The native login window has no application icon.")
                     if not user32.PostMessageW(handle, 0x0010, 0, 0):  # WM_CLOSE
                         raise ctypes.WinError(ctypes.get_last_error())
                     exit_code = process.wait(timeout=10)
                     if exit_code != 0:
                         raise RuntimeError(f"Frozen application exited with code {exit_code}.")
-                    return {"executable": str(executable), "window_title": title, "exit_code": exit_code}
+                    return {"executable": str(executable), "window_title": title,
+                            "window_icon_present": icon_present, "exit_code": exit_code}
                 if process.poll() is not None:
                     raise RuntimeError(f"Application exited before displaying login: {process.returncode}.")
                 time.sleep(0.1)
@@ -81,8 +87,9 @@ def smoke_executable(executable: Path, timeout: float = 30) -> dict:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("executable", type=Path)
+    parser.add_argument("--require-icon", action="store_true")
     args = parser.parse_args()
-    result = smoke_executable(args.executable)
+    result = smoke_executable(args.executable, require_icon=args.require_icon)
     print(json.dumps(result, ensure_ascii=False))
     return 0
 
