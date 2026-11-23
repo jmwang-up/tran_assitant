@@ -216,3 +216,31 @@ OpenAI 兼容 Chat Completions 协议）后，单独进行真实翻译、解析�
 12/14/16/18px 下检查历史删除、复制、总结及设置保存/取消按钮均在窗口范围内。截图中的账号、服务、记录和报告均为明确示例，没有访问真实模型。
 
 本机数据未做磁盘加密；无云同步、密码找回。大量记录目前一次性加载所选范围，后续可做分页/延迟加载。真实报告内容质量、服务商兼容、Windows 系统缩放与打包验收仍待对应环境验证。
+
+## 十三、第七轮 Windows x64 原生构建与便携包交付
+
+日期：2026-11-23。本轮已补上此前缺少的原生 Windows 构建与冻结程序启动证据。执行计划见 [Windows 便携版打包](superpowers/plans/2026-11-23-windows-portable-package.md)。
+
+### 构建环境与实现
+
+通过 WSL interop 调用本机 Windows Python 3.12.10 AMD64，在新建的 Windows 临时虚拟环境安装 PySide6 6.12.0、PyInstaller 6.22.3 与 hooks 2026.10。构建平台为 Windows 11，10.0.26300。全局 Python 安装不变。
+
+修正过时 spec 并增加 PowerShell 重建脚本、PE/运行库验证及 ZIP/SHA-256 归档工具。归档目录包含 `translation_assistant.exe`、整个 `_internal`、README 和 build-info；账号、设置、Token 与翻译数据库不进入交付包。
+
+### 已验证
+
+- Linux 全量离线回归 394 passed，退出码 0。
+- Windows 全量离线回归 394 passed，退出码 0；对测试使用随机 QSettings 注册表组织命名空间，完成后清理。Windows offscreen 没有自动枚举系统字体，测试进程显式读取已有 Segoe UI 字体后重跑通过，不是修改产品或安装系统字体。
+- 原生 PyInstaller 构建成功，PE Machine 为 x64；Qt 平台插件、SQLite、Python SSL / OpenSSL 与 VC 运行库随目录存在。
+- 使用 [smoke_windows.py](../packaging/smoke_windows.py) 从无关目录、去掉开发 Python/Qt PATH 的环境启动 EXE，看到“本机账号”窗口并正常关闭，退出码 0。
+- 最终 ZIP 解压至新临时目录，再次执行同样原生窗口启动检查，退出码 0，验证的不只是构建目录。
+- ZIP 全部条目通过 CRC，完整目录共 172 个文件条目，47,524,006 字节；没有账号/历史/个人设置文件或开发工作区。Windows 下载副本校验值与项目交付包一致。
+- PowerShell 构建脚本原生语法检查和独立只读审查完成，`git diff --check` 通过。
+
+### 产物与限制
+
+`dist/translation_assistant-windows-x64.zip`；同目录 `.zip.sha256`。用户 Windows 下载副本为 `C:\Users\jiami\Downloads\translation_assistant-windows-x64-20261123.zip`。
+
+SHA-256：`aa25d7bb06e5b021381c99072d02b3b7d46877c055944a45c86bb03b0bb52662`。
+
+解压后双击 EXE，保留 `_internal`，无需安装 Python。首次运行按正常逻辑在 Windows 用户目录打开或创建本机账号库；启动检查没有注册虚拟账号，也没有访问模型或写入翻译记录。真实服务质量、其他 Windows 版本、多档缩放和完整人工业务流程仍不以此次启动检查替代。

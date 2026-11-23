@@ -117,15 +117,27 @@ users/<账号UUID>/history.sqlite3      当前用户翻译记录和总结报告
 
 ## 打包交付（Windows）
 
-在 Windows 上使用 PyInstaller 打包为窗口化可执行程序：
+Windows x64 便携版完整 ZIP：`dist/translation_assistant-windows-x64.zip`，旁边的 `.zip.sha256` 为校验文件。2026-11-23 已在 Windows 11 原生构建并验证解压后的程序能打开登录窗口、正常退出。
 
-```bash
-python -m pip install pyinstaller
-pyinstaller packaging/windows.spec
+使用时把 ZIP **完整解压**，双击文件夹中的 `translation_assistant.exe`，无需安装 Python；保留同目录的 `_internal`。首次启动注册或登录本机账号，再到设置中配置模型服务。更新程序可替换程序目录，用户数据仍保存在 Windows 用户目录。
+
+重新构建需要 Windows Python 3.12 x64。在 PowerShell 执行：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\packaging\build_windows.ps1
+# 或明确指定已安装的 Python：
+powershell -NoProfile -ExecutionPolicy Bypass -File .\packaging\build_windows.ps1 -Python "C:\path\to\python.exe"
 ```
 
-产物在 `dist/translation_assistant/` 目录，可在未安装 Python 的目标 Windows 环境直接启动。
-打包配置见 [packaging/windows.spec](packaging/windows.spec)。
+脚本创建临时独立环境，安装固定版本的构建依赖，生成窗口化 onedir 程序，检查 x64 PE、Qt、SQLite 和 OpenSSL 运行时，再压缩完整目录。只归档 EXE 和 `_internal` 及说明，不归档源码工作区和用户数据。产物为 `dist/translation_assistant-windows-x64.zip` 及 SHA-256 文件。
+
+打包配置见 [windows.spec](packaging/windows.spec)，运行时检查与归档见 [create_portable_zip.py](packaging/create_portable_zip.py)。可使用 Windows Python 对解压产物做启动验证：
+
+```powershell
+python .\packaging\smoke_windows.py C:\path\to\translation_assistant\translation_assistant.exe
+```
+
+验证会短暂打开本机登录窗口并正常关闭，不注册测试账号；程序首次运行时会按正常逻辑在当前用户目录创建空账号数据库。它会移除开发 Python/Qt 搜索路径，并从无关工作目录启动，以检查便携运行。真实模型调用和其他 Windows 版本仍需实际使用验证。
 
 ## 测试
 
