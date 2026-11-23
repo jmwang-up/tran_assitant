@@ -86,6 +86,7 @@ class TaskCoordinator(QObject):
         self._workers: dict[RequestToken, _RequestWorker] = {}
         self._inflight: set[RequestToken] = set()
         self._shutdown = False
+        self._grammar_enabled = False
 
     @property
     def snapshot(self) -> TaskSnapshot:
@@ -213,6 +214,13 @@ class TaskCoordinator(QObject):
             token, lambda: self._service.follow_up(context, question, history)
         )
 
+    def set_grammar_enabled(self, enabled: bool) -> None:
+        """控制翻译成功后是否自动触发语法解析。
+
+        仅影响后续翻译完成时的自动解析，不会对已就绪的任务追溯触发解析。
+        """
+        self._grammar_enabled = bool(enabled)
+
     def shutdown(self) -> None:
         """停止接收新结果；在途响应将被丢弃，工作线程自然收尾。"""
         self._shutdown = True
@@ -265,6 +273,11 @@ class TaskCoordinator(QObject):
             self._translation = translation
             self._error_code = None
             self._error_message = None
+            if not self._grammar_enabled:
+                # 语法门控关闭：翻译完成即就绪，不自动触发解析
+                self._phase = "ready"
+                self._emit_snapshot()
+                return
             self._phase = "analyzing"
             self._emit_snapshot()
             self._analysis_attempt += 1
