@@ -302,3 +302,25 @@ def test_paste_blank_text_does_not_submit(qtbot):
     with qtbot.assertNotEmitted(window.submit_requested):
         window.input_box.insertFromMimeData(mime)
     assert "请输入英文内容" in window.status_label.text()
+
+
+# ---------------------------------------------------------------------------
+# 字号可调
+# ---------------------------------------------------------------------------
+
+
+def test_font_combo_changes_stylesheet(qtbot):
+    from PySide6.QtCore import QSettings
+    window = MainWindow()
+    qtbot.addWidget(window)
+    window.apply_font_size("大")
+    assert "16px" in window.styleSheet()
+
+
+def test_font_size_persists(qtbot):
+    from PySide6.QtCore import QSettings
+    qs = QSettings("translation-assistant", "settings")
+    qs.setValue("font_size", "特大")
+    window = MainWindow(qsettings=qs)
+    qtbot.addWidget(window)
+    assert "18px" in window.styleSheet()

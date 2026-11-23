@@ -11,6 +11,7 @@ from __future__ import annotations
 from PySide6.QtCore import QMimeData, QSettings, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
+    QComboBox,
     QHBoxLayout,
     QLabel,
     QMainWindow,
@@ -32,6 +33,9 @@ _PHASE_TEXT = {
     "translation_failed": "翻译失败",
     "analysis_failed": "解析失败",
 }
+
+# 字号档位 → 像素值；顺序即下拉框选项顺序
+_FONT_SIZES = {"小": 12, "中": 14, "大": 16, "特大": 18}
 
 
 class _PasteAwarePlainTextEdit(QPlainTextEdit):
@@ -77,10 +81,16 @@ class MainWindow(QMainWindow):
         self.grammar_checkbox = QCheckBox("语法讲解")
         self.grammar_checkbox.setObjectName("grammar-checkbox")
         self.grammar_checkbox.stateChanged.connect(self._on_grammar_toggled)
+        self.font_combo = QComboBox()
+        self.font_combo.setObjectName("font-combo")
+        self.font_combo.addItems(list(_FONT_SIZES))
+        self.font_combo.currentTextChanged.connect(self._on_font_size_changed)
         self.settings_button = QPushButton("设置")
         self.settings_button.setObjectName("settings-button")
         self.settings_button.clicked.connect(self.settings_requested)
         toolbar_row.addWidget(self.grammar_checkbox)
+        toolbar_row.addWidget(QLabel("字号"))
+        toolbar_row.addWidget(self.font_combo)
         toolbar_row.addStretch(1)
         toolbar_row.addWidget(self.settings_button)
         layout.addLayout(toolbar_row)
@@ -131,6 +141,14 @@ class MainWindow(QMainWindow):
         self.grammar_checkbox.setChecked(
             self._qsettings.value("grammar_enabled", False, type=bool)
         )
+        # 从配置读取字号初值并应用；阻断信号以免初始化时反向写回配置
+        font_key = self._qsettings.value("font_size", "中", type=str)
+        if font_key not in _FONT_SIZES:
+            font_key = "中"
+        self.font_combo.blockSignals(True)
+        self.font_combo.setCurrentText(font_key)
+        self.font_combo.blockSignals(False)
+        self.apply_font_size(font_key)
 
     def _on_submit(self) -> None:
         text = self.input_box.toPlainText()
@@ -165,6 +183,19 @@ class MainWindow(QMainWindow):
             self._coordinator.set_grammar_enabled(checked)
         self.result_view.set_grammar_enabled(checked)
         self._qsettings.setValue("grammar_enabled", checked)
+
+    def apply_font_size(self, key: str) -> None:
+        """按字号档位（小/中/大/特大）设置窗口整体样式表字号。"""
+        px = _FONT_SIZES.get(key, _FONT_SIZES["中"])
+        self.setStyleSheet(
+            "QLabel, QPlainTextEdit, QLineEdit, QTextEdit, QToolButton, "
+            f"QPushButton, QCheckBox, QComboBox {{ font-size: {px}px; }}"
+        )
+
+    def _on_font_size_changed(self, key: str) -> None:
+        """字号下拉框变化时应用并持久化到 QSettings。"""
+        self.apply_font_size(key)
+        self._qsettings.setValue("font_size", key)
 
     def attach_coordinator(self, coordinator: "TaskCoordinator") -> None:
         """把窗口的请求信号接到协调器，并把协调器的状态与追问信号接回窗口。"""
