@@ -80,7 +80,7 @@ class HttpModelClient:
         except urllib.error.HTTPError as exc:
             raise self._map_http_error(exc) from exc
         except urllib.error.URLError as exc:
-            if isinstance(exc.reason, (TimeoutError, OSError)):
+            if isinstance(exc.reason, TimeoutError):
                 raise ModelRequestError(_TIMEOUT_MESSAGE) from exc
             raise ModelRequestError(f"连接模型服务失败：{exc.reason}") from exc
         except (TimeoutError, OSError) as exc:

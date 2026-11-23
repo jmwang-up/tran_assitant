@@ -124,6 +124,29 @@ def test_complete_maps_timeout():
     assert "设置" in str(exc_info.value)
 
 
+def test_complete_maps_url_error_with_timeout_reason():
+    transport = FakeTransport(error=urllib.error.URLError(TimeoutError("timed out")))
+    client = HttpModelClient(
+        "https://api.example.com/v1", "test-model", "test-key", transport=transport
+    )
+    with pytest.raises(ModelRequestError) as exc_info:
+        client.complete("系统提示", {"source": "One."})
+    assert "超时" in str(exc_info.value)
+
+
+def test_complete_maps_url_error_with_connection_reason():
+    transport = FakeTransport(
+        error=urllib.error.URLError(ConnectionRefusedError("connection refused"))
+    )
+    client = HttpModelClient(
+        "https://api.example.com/v1", "test-model", "test-key", transport=transport
+    )
+    with pytest.raises(ModelRequestError) as exc_info:
+        client.complete("系统提示", {"source": "One."})
+    assert "连接" in str(exc_info.value)
+    assert "超时" not in str(exc_info.value)
+
+
 # ---------------------------------------------------------------------------
 # 无效返回
 # ---------------------------------------------------------------------------
