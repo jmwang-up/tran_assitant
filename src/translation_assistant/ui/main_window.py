@@ -2,14 +2,15 @@
 
 提供多行英文输入、主操作按钮、处理状态、重试入口与结果视图。窗口发出
 ``submit_requested``、``retry_translation_requested``、``retry_analysis_requested``、
-``sentence_selected``、``question_requested`` 信号，由任务协调器（后续任务）消费；结果
-通过 ``render(snapshot)`` 入口刷新。外部文本按纯文本展示。
+``sentence_selected``、``question_requested`` 与 ``settings_requested`` 信号，由任务协调器
+（后续任务）消费；结果通过 ``render(snapshot)`` 入口刷新。外部文本按纯文本展示。
 """
 
 from __future__ import annotations
 
-from PySide6.QtCore import Signal
+from PySide6.QtCore import QSettings, Signal
 from PySide6.QtWidgets import (
+    QCheckBox,
     QHBoxLayout,
     QLabel,
     QMainWindow,
@@ -41,18 +42,38 @@ class MainWindow(QMainWindow):
     retry_analysis_requested = Signal()
     sentence_selected = Signal(str)
     question_requested = Signal(str)
+    settings_requested = Signal()
 
-    def __init__(self, parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        qsettings: QSettings | None = None,
+        parent: QWidget | None = None,
+    ) -> None:
         super().__init__(parent)
         self.setWindowTitle("英文阅读翻译助手")
         self.resize(900, 720)
         self._coordinator: TaskCoordinator | None = None
+        if qsettings is None:
+            qsettings = QSettings("translation-assistant", "settings")
+        self._qsettings = qsettings
         self._build_ui()
 
     def _build_ui(self) -> None:
         central = QWidget()
         self.setCentralWidget(central)
         layout = QVBoxLayout(central)
+
+        toolbar_row = QHBoxLayout()
+        self.grammar_checkbox = QCheckBox("语法讲解")
+        self.grammar_checkbox.setObjectName("grammar-checkbox")
+        self.grammar_checkbox.stateChanged.connect(self._on_grammar_toggled)
+        self.settings_button = QPushButton("设置")
+        self.settings_button.setObjectName("settings-button")
+        self.settings_button.clicked.connect(self.settings_requested)
+        toolbar_row.addWidget(self.grammar_checkbox)
+        toolbar_row.addStretch(1)
+        toolbar_row.addWidget(self.settings_button)
+        layout.addLayout(toolbar_row)
 
         input_row = QHBoxLayout()
         self.input_box = QPlainTextEdit()
@@ -95,6 +116,11 @@ class MainWindow(QMainWindow):
         self.retry_translation_button.hide()
         self.retry_analysis_button.hide()
 
+        # 从配置读取语法开关初值；此时协调器尚未挂接，状态由 attach_coordinator 应用
+        self.grammar_checkbox.setChecked(
+            self._qsettings.value("grammar_enabled", False, type=bool)
+        )
+
     def _on_submit(self) -> None:
         text = self.input_box.toPlainText()
         if not text.strip():
@@ -116,6 +142,19 @@ class MainWindow(QMainWindow):
         else:
             self.sample_badge.hide()
 
+    def set_config_complete(self, complete: bool) -> None:
+        """配置就绪状态：不完整时禁用语法开关并同步关闭，就绪时恢复可用。"""
+        self.grammar_checkbox.setEnabled(complete)
+        if not complete:
+            self.grammar_checkbox.setChecked(False)
+
+    def _on_grammar_toggled(self, checked: bool) -> None:
+        """把语法开关同步到协调器与结果视图，并持久化到 QSettings。"""
+        if self._coordinator is not None:
+            self._coordinator.set_grammar_enabled(checked)
+        self.result_view.set_grammar_enabled(checked)
+        self._qsettings.setValue("grammar_enabled", checked)
+
     def attach_coordinator(self, coordinator: "TaskCoordinator") -> None:
         """把窗口的请求信号接到协调器，并把协调器的状态与追问信号接回窗口。"""
         self._coordinator = coordinator
@@ -129,6 +168,8 @@ class MainWindow(QMainWindow):
         coordinator.follow_up_finished.connect(self.result_view.show_follow_up_answer)
         coordinator.follow_up_failed.connect(self.result_view.show_follow_up_error)
         self.destroyed.connect(coordinator.shutdown)
+        # 应用一次语法开关初值，把窗口侧状态同步给协调器与结果视图
+        self._on_grammar_toggled(self.grammar_checkbox.isChecked())
 
     def _update_status(self, snapshot: TaskSnapshot) -> None:
         phase_text = _PHASE_TEXT.get(snapshot.phase, snapshot.phase)

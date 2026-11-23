@@ -77,10 +77,10 @@ def client():
 def app_env(client, qtbot):
     service = AnalysisService(client)
     coordinator = TaskCoordinator(service)
-    # 追问流程依赖已完成的语法解析，而语法门控默认关闭，故在此默认开启。
-    coordinator.set_grammar_enabled(True)
     window = MainWindow()
     window.attach_coordinator(coordinator)
+    # 追问流程依赖已完成的语法解析，而语法门控默认关闭，故通过窗口开关开启。
+    window.grammar_checkbox.setChecked(True)
     qtbot.addWidget(window)
     yield window, coordinator, client
     coordinator.shutdown()

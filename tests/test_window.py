@@ -8,13 +8,26 @@
 from __future__ import annotations
 
 import pytest
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QSettings, Qt
 from PySide6.QtWidgets import QToolButton, QWidget
 
+from tests.fakes import RecordingClient
 from tests.fixtures import samples as S
+from translation_assistant.analysis_service import AnalysisService
 from translation_assistant.domain import TaskSnapshot
 from translation_assistant.ui.main_window import MainWindow
+from translation_assistant.ui.result_view import ResultView
+from translation_assistant.ui.task_runner import TaskCoordinator
 from translation_assistant.validation import parse_analysis, parse_translation
+
+
+@pytest.fixture(autouse=True)
+def _clean_grammar_qsettings():
+    """隔离默认 QSettings，避免语法开关状态在测试间或跨次运行间残留。"""
+    qs = QSettings("translation-assistant", "settings")
+    qs.remove("grammar_enabled")
+    qs.sync()
+    yield
 
 
 def _ready_snapshot(source, translation_payload, analysis_payload, task_id="task-1"):
@@ -91,6 +104,19 @@ def _analysis_failed_snapshot():
         analysis=None,
         error_code="model_error",
         error_message="解析失败，请重试。",
+    )
+
+
+def _ready_snapshot_without_analysis():
+    translation = parse_translation("task-hint", S.A01_SOURCE, S.A01_TRANSLATION_PAYLOAD)
+    return TaskSnapshot(
+        task_id="task-hint",
+        phase="ready",
+        source=S.A01_SOURCE,
+        translation=translation,
+        analysis=None,
+        error_code=None,
+        error_message=None,
     )
 
 
@@ -211,3 +237,41 @@ def test_retry_analysis_emitted(qtbot):
     assert window.retry_analysis_button.isVisible()
     with qtbot.waitSignal(window.retry_analysis_requested):
         window.retry_analysis_button.click()
+
+
+# ---------------------------------------------------------------------------
+# 语法开关与配置就绪状态
+# ---------------------------------------------------------------------------
+
+
+def test_grammar_checkbox_default_off(qtbot):
+    window = MainWindow()
+    qtbot.addWidget(window)
+    assert not window.grammar_checkbox.isChecked()
+
+
+def test_config_incomplete_disables_grammar_toggle(qtbot):
+    window = MainWindow()
+    qtbot.addWidget(window)
+    window.set_config_complete(False)
+    assert not window.grammar_checkbox.isEnabled()
+    window.set_config_complete(True)
+    assert window.grammar_checkbox.isEnabled()
+
+
+def test_grammar_toggle_forwards_to_coordinator(qtbot):
+    window = MainWindow()
+    coordinator = TaskCoordinator(AnalysisService(RecordingClient([])))
+    window.attach_coordinator(coordinator)
+    window.set_config_complete(True)
+    window.grammar_checkbox.setChecked(True)
+    assert coordinator._grammar_enabled is True
+
+
+def test_result_view_grammar_off_hint(qtbot):
+    view = ResultView()
+    qtbot.addWidget(view)
+    view.set_grammar_enabled(False)
+    snapshot = _ready_snapshot_without_analysis()  # 仅译文、无解析
+    view.render(snapshot)
+    assert "已关闭" in view._grammar_container.layout().itemAt(0).widget().text()

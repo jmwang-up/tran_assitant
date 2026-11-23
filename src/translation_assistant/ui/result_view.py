@@ -152,6 +152,11 @@ class ResultView(QWidget):
 
         self._current_sentences: dict[str, str] = {}
         self._follow_up_sentence_id: str | None = None
+        self._grammar_enabled = False
+
+    def set_grammar_enabled(self, enabled: bool) -> None:
+        """控制语法区域是否随解析结果展示；关闭时给出开启提示。"""
+        self._grammar_enabled = bool(enabled)
 
     def _make_section(self, name: str, title: str) -> tuple[QWidget, QVBoxLayout]:
         section = QWidget()
@@ -201,7 +206,11 @@ class ResultView(QWidget):
                     row.selected.connect(self._on_sentence_selected)
                     self._grammar_container.layout().addWidget(row)
             else:
-                note = QLabel("解析尚未完成，可点击“重试解析”。")
+                if self._grammar_enabled:
+                    note_text = "解析尚未完成，可重试解析"
+                else:
+                    note_text = "语法讲解已关闭，可在工具栏开启"
+                note = QLabel(note_text)
                 note.setWordWrap(True)
                 self._grammar_container.layout().addWidget(note)
         else:
