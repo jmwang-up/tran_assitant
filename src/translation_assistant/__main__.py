@@ -11,6 +11,7 @@ from __future__ import annotations
 import os
 import sys
 
+from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import QApplication
 
 from translation_assistant.analysis_service import AnalysisService
@@ -28,6 +29,29 @@ class _NotConfiguredClient:
 
     def complete(self, system_prompt: str, payload: dict[str, object]) -> str:
         raise ConfigurationError("尚未配置模型服务，请先在设置中接入模型服务。")
+
+
+def load_settings(qsettings: QSettings) -> Settings:
+    """从 QSettings 读取模型服务配置。"""
+    return Settings.load(qsettings)
+
+
+def build_client(settings: Settings) -> tuple[ModelClient, bool]:
+    """按配置构建模型客户端，返回 ``(客户端, 配置是否完整)``。
+
+    配置完整时返回 ``(HttpModelClient(...), True)``；配置缺失时返回
+    ``(_NotConfiguredClient(), False)``，由调用方提示缺少配置。
+    """
+    try:
+        settings.validate()
+    except ConfigurationError:
+        return _NotConfiguredClient(), False
+    return (
+        HttpModelClient(
+            settings.base_url, settings.model, settings.api_key, timeout=settings.timeout
+        ),
+        True,
+    )
 
 
 def _make_client() -> tuple[ModelClient, bool]:

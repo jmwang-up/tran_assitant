@@ -111,6 +111,10 @@ class AnalysisService:
     def __init__(self, client: ModelClient) -> None:
         self._client = client
 
+    def set_client(self, client: ModelClient) -> None:
+        """替换当前使用的模型客户端（配置变更或切换未配置占位时使用）。"""
+        self._client = client
+
     def translate(self, task_id: str, source: str) -> TranslationResult:
         """翻译阶段：请求原文翻译，解码并校验为 ``TranslationResult``。"""
         response = self._client.complete(TRANSLATION_SYSTEM_PROMPT, {"source": source})

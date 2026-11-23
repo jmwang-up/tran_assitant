@@ -193,3 +193,21 @@ def test_command_source_goes_to_payload_not_system_prompt():
     system_prompt, payload = client.requests[0]
     assert payload["source"] == command
     assert command not in system_prompt
+
+
+# ---------------------------------------------------------------------------
+# set_client: 运行时替换模型客户端
+# ---------------------------------------------------------------------------
+
+
+def test_service_set_client_swaps_client():
+    from tests.fakes import RecordingClient
+    from translation_assistant.analysis_service import AnalysisService
+    first = RecordingClient([_translation_response("One.", "一。")])
+    second = RecordingClient([_translation_response("One.", "二。")])
+    service = AnalysisService(first)
+    service.set_client(second)
+    result = service.translate("task-1", "One.")  # 会调用 second
+    assert second.requests
+    assert not first.requests
+    assert result.sentences[0].translation == "二。"
