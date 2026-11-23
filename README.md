@@ -28,16 +28,20 @@ python -m pip install -e ".[dev]"
 
 ## 配置模型服务
 
-程序通过环境变量读取模型服务配置（OpenAI 兼容 Chat Completions 协议）：
+在窗口工具栏点“设置”，填写下列模型服务配置（OpenAI 兼容 Chat Completions 协议）：
 
-| 环境变量 | 说明 | 必需 |
+| 配置项 | 说明 | 必需 |
 | --- | --- | --- |
-| `TRANSLATION_ASSISTANT_BASE_URL` | 服务地址，例如 `https://api.example.com/v1` | 是 |
-| `TRANSLATION_ASSISTANT_MODEL` | 模型名 | 是 |
-| `TRANSLATION_ASSISTANT_API_KEY` | API 密钥 | 是 |
-| `TRANSLATION_ASSISTANT_TIMEOUT` | 请求超时秒数，默认 30 | 否 |
+| 服务地址 | 例如 `https://api.example.com/v1` | 是 |
+| 模型名 | 模型名称 | 是 |
+| API 密钥 | 访问密钥 | 是 |
+| 超时 | 请求超时秒数，默认 30 | 否 |
 
-缺少必需配置时程序仍可正常启动，提交时会提示缺少配置，不会自动切换到样例结果。
+配置保存在本机，下次启动自动沿用。缺少必需配置时程序仍可正常启动，提交时会提示缺少配置，
+不会自动切换到样例结果。
+
+工具栏还可调整界面字号（小 / 中 / 大 / 特大，自动记忆），以及开关“语法讲解”；开启后
+输出包含语法讲解，关闭时只展示译文与关键词汇。
 
 ### 示例模式
 
