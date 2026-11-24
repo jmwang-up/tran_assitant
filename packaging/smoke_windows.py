@@ -1,4 +1,4 @@
-"""Launch the frozen application and close its native Windows login window."""
+"""Launch and close the frozen application's login or remembered-user window."""
 from __future__ import annotations
 
 import argparse
@@ -13,7 +13,8 @@ from tempfile import TemporaryDirectory
 import time
 
 
-def smoke_executable(executable: Path, timeout: float = 30, *, require_icon: bool = False) -> dict:
+def smoke_executable(executable: Path, timeout: float = 30, *, require_icon: bool = False,
+                     expected_window: str = "either") -> dict:
     if sys.platform != "win32":
         raise RuntimeError("The frozen executable smoke check requires Windows.")
     executable = executable.resolve(strict=True)
@@ -61,9 +62,14 @@ def smoke_executable(executable: Path, timeout: float = 30, *, require_icon: boo
 
                 user32.EnumWindows(inspect_window, 0)
                 observed = [title for _handle, title in windows]
-                login = next(((handle, title) for handle, title in windows if title == "本机账号"), None)
-                if login is not None:
-                    handle, title = login
+                matches = []
+                for handle, title in windows:
+                    kind = "login" if title == "本机账号" else (
+                        "main" if title.startswith("英文阅读翻译助手 · ") else None)
+                    if kind is not None and expected_window in ("either", kind):
+                        matches.append((handle, kind))
+                if matches:
+                    handle, kind = matches[0]
                     icon_present = any(user32.SendMessageW(handle, 0x007F, size, 0) for size in (0, 1, 2))
                     if require_icon and not icon_present:
                         raise RuntimeError("The native login window has no application icon.")
@@ -72,12 +78,13 @@ def smoke_executable(executable: Path, timeout: float = 30, *, require_icon: boo
                     exit_code = process.wait(timeout=10)
                     if exit_code != 0:
                         raise RuntimeError(f"Frozen application exited with code {exit_code}.")
-                    return {"executable": str(executable), "window_title": title,
+                    title = "本机账号" if kind == "login" else "英文阅读翻译助手"
+                    return {"executable": str(executable), "window_title": title, "window_type": kind,
                             "window_icon_present": icon_present, "exit_code": exit_code}
                 if process.poll() is not None:
                     raise RuntimeError(f"Application exited before displaying login: {process.returncode}.")
                 time.sleep(0.1)
-            raise RuntimeError(f"Login window was not visible within {timeout}s. Own-process windows: {observed}")
+            raise RuntimeError(f"Expected {expected_window} application window was not visible within {timeout}s.")
         finally:
             if process.poll() is None:
                 process.terminate()
@@ -88,8 +95,9 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("executable", type=Path)
     parser.add_argument("--require-icon", action="store_true")
+    parser.add_argument("--expect", choices=("login", "main", "either"), default="either")
     args = parser.parse_args()
-    result = smoke_executable(args.executable, require_icon=args.require_icon)
+    result = smoke_executable(args.executable, require_icon=args.require_icon, expected_window=args.expect)
     print(json.dumps(result, ensure_ascii=False))
     return 0
 

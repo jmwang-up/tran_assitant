@@ -8,6 +8,7 @@ from translation_assistant.accounts import AccountError
 from translation_assistant.analysis_service import AnalysisService
 from translation_assistant.errors import ConfigurationError
 from translation_assistant.history_store import HistoryStore, StorageError
+from translation_assistant.login_state import LoginStateError, LoginStateStore
 from translation_assistant.settings import Settings
 from translation_assistant.ui.login_dialog import LoginDialog
 from translation_assistant.ui.main_window import MainWindow
@@ -100,21 +101,47 @@ class DesktopController(QObject):
     """Show login first, then replace the entire session on logout."""
 
     def __init__(self, accounts, *, client_builder, settings_opener, legacy=None,
+                 login_state: LoginStateStore | None = None,
                  quit_callback=None, parent=None) -> None:
         super().__init__(parent)
         self._accounts = accounts
         self._client_builder, self._settings_opener = client_builder, settings_opener
         self._legacy = legacy
+        self._login_state = login_state
+        self._started = False
         self._quit = quit_callback if quit_callback is not None else QApplication.instance().quit
         self.session = None
         self.login_dialog = None
         self._switching = False
 
-    def show_login(self) -> None:
-        dialog = LoginDialog(self._accounts)
+    def start(self) -> None:
+        """Try saved credentials once; manual login and logout never resume them."""
+        if self._started:
+            return
+        self._started = True
+        if self._login_state is not None:
+            try:
+                user = self._login_state.restore(self._accounts)
+            except LoginStateError:
+                notice = "自动登录已失效，请重新输入密码。"
+                try:
+                    self._login_state.clear_auto_login()
+                except LoginStateError:
+                    notice = "自动登录不可用，未能清除保存状态。请手动登录并检查存储目录权限。"
+                self.show_login(notice)
+                return
+            if user is not None:
+                self.open_user(user)
+                return
+        self.show_login()
+
+    def show_login(self, message: str | None = None) -> None:
+        dialog = LoginDialog(self._accounts, login_state=self._login_state)
         self.login_dialog = dialog
         dialog.accepted.connect(self._authenticated)
         dialog.rejected.connect(self._quit)
+        if message:
+            dialog.show_notice(message)
         dialog.show()
 
     def _authenticated(self) -> None:
@@ -124,6 +151,8 @@ class DesktopController(QObject):
     def open_user(self, user) -> None:
         if self.session is not None:
             self.logout()
+            if self.session is not None:
+                return
         try:
             session = UserSession(
                 self._accounts, user, client_builder=self._client_builder,
@@ -148,6 +177,13 @@ class DesktopController(QObject):
     def logout(self) -> None:
         if self.session is None:
             return
+        if self._login_state is not None:
+            try:
+                self._login_state.clear_auto_login()
+            except LoginStateError:
+                QMessageBox.warning(self.session.window, "无法退出登录",
+                                    "无法清除自动登录状态，请检查存储目录权限后重试。当前账号仍保持登录。")
+                return
         self._switching = True
         session, self.session = self.session, None
         session.shutdown()

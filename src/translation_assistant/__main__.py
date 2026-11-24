@@ -23,6 +23,7 @@ from translation_assistant.ui.settings_dialog import SettingsDialog
 from translation_assistant.accounts import AccountError, AccountStore
 from translation_assistant.user_session import DesktopController
 from translation_assistant.ui.app_icon import application_icon
+from translation_assistant.login_state import LoginStateStore
 
 
 class _NotConfiguredClient:
@@ -117,8 +118,9 @@ def main() -> int:
     controller = DesktopController(
         accounts, client_builder=build_client, settings_opener=_open_settings,
         legacy=QSettings("translation-assistant", "settings"),
+        login_state=LoginStateStore(root / "login-state.json"),
     )
-    controller.show_login()
+    controller.start()
     app.aboutToQuit.connect(controller.shutdown)
     return app.exec()
 

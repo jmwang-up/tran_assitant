@@ -273,3 +273,35 @@ SHA-256：`aa25d7bb06e5b021381c99072d02b3b7d46877c055944a45c86bb03b0bb52662`。
 SHA-256：`4d298f18ff6c1d73c862cd529c45629090f87cf4c6d28661b57fe582c4c4c3f3`。
 
 示例窗口图见 `settings-direct-model-use.png` / `settings-saved-models.png` / `application-icon.png`（`work/screenshots/`）。更新时先退出旧程序，完整解压后运行新 EXE；账号与历史继续沿用。旧检测结果若未落盘需在新版中检测并保存一次。未使用用户凭据请求真实供应商。
+
+## 十五、第九轮记住账号与 Windows 自动登录
+
+日期：2026-11-24。用户要求减少重复输入账号密码；执行契约见 [记住登录计划](superpowers/plans/2026-11-24-remember-login.md)。
+
+### 已实现
+
+- 登录/注册支持记住最近账号和可选自动登录，自动登录默认不启用；取消记住账号同时取消自动登录。只在认证成功后保存，失败/取消不改写原偏好，打开登录框不解密回填密码。
+- `login-state.json` 中的自动登录材料由 Windows 当前用户 DPAPI 保护，禁止系统交互提示、不使用 LocalMachine 范围。恢复后仍调用 `AccountStore.authenticate`，不根据配置中的 ID 直接进入。
+- 启动只恢复一次；普通关闭保留，主动退出清除自动登录、保留记住的账号；切换账号不复活旧会话。失效数据返回手动登录；清除失败时保持当前会话并阻止新账号打开。
+- 文件格式和解密材料有版本、字段、类型、大小及账号绑定检查；原子写入失败保留旧文件。非 Windows 禁用自动登录且不保存明文后备凭据。
+- 现有模型、账号与历史存储路径保持，新增启动偏好不写入个人模型设置。Windows 启动检查工具支持登录或主窗口，不输出真实账号名。
+
+### 自动验证与审查
+
+Linux 最终命令：`QT_QPA_PLATFORM=offscreen XDG_CONFIG_HOME=/tmp/tran-remember-login-final .venv/bin/python -m pytest -q -p no:cacheprovider`，**452 passed，2 skipped**，退出码 0；两个跳过项为 Windows DPAPI 和 Windows 真实记住登录集成。
+
+原生 Windows Python 3.12.10 / PySide6 6.12.0 全量 **453 passed，1 skipped**，退出码 0；跳过项为仅非 Windows 的不可用保护器分支。测试使用临时假账号、独立注册表命名空间及 offscreen 字体，不读取真实用户密码。
+
+真实 DPAPI 对含空字节材料加解密往返通过，损坏材料明确拒绝。临时账号端到端验证成功保存后重建 Store/Controller 能自动进入同一账号，退出后再重建要求密码；还覆盖坏凭据、账号绑定、偏好写入失败、明文缺失、取消不保存、正常关闭与切换隔离。较上轮新增 29 项，共 454 项。
+
+独立审查后修复“清除失败仍继续切换”的会话问题，先红测后修复，复审规格与质量通过。`git diff --check` 通过。示例截图：`work/screenshots/login-remember-account.png`。
+
+### Windows 交付
+
+原生 PyInstaller 构建通过，包含 ctypes/FFI 及完整原有运行时。最终下载包解压后实际显示应用窗口、图标存在，正常关闭退出码 0。ZIP CRC 全部通过，175 个条目、47,627,225 字节，不含 `login-state.json`、账号数据库、个人设置或历史。
+
+新包：`C:\Users\jiami\Downloads\translation_assistant-windows-x64-20261124-login.zip`；项目最新版位于 `dist/translation_assistant-windows-x64.zip`，旧下载包未覆盖。
+
+SHA-256：`70b21220cf0b3870b3cb71d054da5fa7c32a06e2f2a6ec7993019a912031f4ea`。
+
+升级后需正常登录一次并勾选自动登录；恢复依赖 Windows 当前系统用户，不能据此宣称跨设备同步。没有以冻结包启动检查替代真实模型质量或其他 Windows 系统版本验收。

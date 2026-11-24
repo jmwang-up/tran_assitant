@@ -262,6 +262,7 @@ class SettingsDialog(QDialog):
             "模型服务、外观、语法偏好、翻译记录和总结报告分别保存在此账号下。数据存放于当前电脑。"
         ))
         section.content_layout.addWidget(text_label("退出登录会放弃尚未保存的设置，正在等待的结果将停止接收。"))
+        section.content_layout.addWidget(text_label("如果已开启自动登录，主动退出会同时关闭自动登录，下次需要重新输入密码。"))
         self.logout_button = QPushButton("退出登录")
         self.logout_button.setObjectName("logout-button")
         self.logout_button.clicked.connect(self._request_logout)

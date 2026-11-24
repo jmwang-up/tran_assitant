@@ -5,6 +5,7 @@ from __future__ import annotations
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QButtonGroup,
+    QCheckBox,
     QDialog,
     QFormLayout,
     QFrame,
@@ -12,21 +13,30 @@ from PySide6.QtWidgets import (
     QLabel,
     QLayout,
     QLineEdit,
+    QMessageBox,
     QPushButton,
     QVBoxLayout,
     QWidget,
 )
 
 from translation_assistant.accounts import AccountError, AccountStore, LocalUser
+from translation_assistant.login_state import LoginStateError, LoginStateStore
 from translation_assistant.ui.theme import stylesheet
 
 
 class LoginDialog(QDialog):
     """Return an authenticated local user when the dialog is accepted."""
 
-    def __init__(self, accounts: AccountStore, parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        accounts: AccountStore,
+        parent: QWidget | None = None,
+        *,
+        login_state: LoginStateStore | None = None,
+    ) -> None:
         super().__init__(parent)
         self._accounts = accounts
+        self._login_state = login_state
         self.user: LocalUser | None = None
 
         self.setWindowTitle("本机账号")
@@ -89,6 +99,16 @@ class LoginDialog(QDialog):
         self._form.addRow("确认密码", self.confirm_password_edit)
         panel_layout.addLayout(self._form)
 
+        self.remember_account_checkbox = QCheckBox("记住账号")
+        self.remember_account_checkbox.setChecked(True)
+        self.auto_login_checkbox = QCheckBox("下次自动登录")
+        options_layout = QHBoxLayout()
+        options_layout.setSpacing(14)
+        options_layout.addWidget(self.remember_account_checkbox)
+        options_layout.addWidget(self.auto_login_checkbox)
+        options_layout.addStretch()
+        panel_layout.addLayout(options_layout)
+
         self.error_label = QLabel()
         self.error_label.setObjectName("account-error")
         self.error_label.setTextFormat(Qt.TextFormat.PlainText)
@@ -111,7 +131,41 @@ class LoginDialog(QDialog):
         self.submit_button.clicked.connect(self._submit)
         self.cancel_button.clicked.connect(self.reject)
         self.finished.connect(self._clear_passwords)
+        self.remember_account_checkbox.toggled.connect(self._update_auto_login)
+        self.auto_login_checkbox.toggled.connect(self._update_remember_account)
         self._update_mode()
+        self._load_preferences()
+
+    def _load_preferences(self) -> None:
+        if self._login_state is None:
+            self.remember_account_checkbox.hide()
+            self.auto_login_checkbox.hide()
+            return
+
+        can_auto_login = self._login_state.can_auto_login
+        if not can_auto_login:
+            self.auto_login_checkbox.setEnabled(False)
+            self.auto_login_checkbox.setToolTip("自动登录仅在支持凭据保护的 Windows 环境中可用。")
+
+        try:
+            preferences = self._login_state.load_preferences()
+        except LoginStateError:
+            self.show_notice("无法读取已保存的登录偏好，请手动登录。")
+            return
+
+        self.username_edit.setText(preferences.username)
+        self.remember_account_checkbox.setChecked(preferences.remember_account)
+        self.auto_login_checkbox.setChecked(preferences.auto_login and can_auto_login)
+        if preferences.username:
+            self.password_edit.setFocus()
+
+    def _update_auto_login(self, remember_account: bool) -> None:
+        if not remember_account:
+            self.auto_login_checkbox.setChecked(False)
+
+    def _update_remember_account(self, auto_login: bool) -> None:
+        if auto_login:
+            self.remember_account_checkbox.setChecked(True)
 
     def _update_mode(self) -> None:
         registering = self.register_mode_button.isChecked()
@@ -131,19 +185,31 @@ class LoginDialog(QDialog):
         password = self.password_edit.text()
         registering = self.register_mode_button.isChecked()
         if registering and password != self.confirm_password_edit.text():
-            self._show_error("两次输入的密码不一致。")
+            self.show_notice("两次输入的密码不一致。")
             self.confirm_password_edit.setFocus()
             return
 
         check_credentials = self._accounts.register if registering else self._accounts.authenticate
         try:
-            self.user = check_credentials(username, password)
+            user = check_credentials(username, password)
         except AccountError as exc:
-            self._show_error(str(exc))
+            self.show_notice(str(exc))
             return
 
+        if self._login_state is not None:
+            try:
+                self._login_state.save_login(
+                    user,
+                    password,
+                    remember_account=self.remember_account_checkbox.isChecked(),
+                    auto_login=self.auto_login_checkbox.isChecked(),
+                )
+            except LoginStateError:
+                QMessageBox.warning(self, "登录偏好", "无法保存登录偏好，本次登录仍可继续。")
+
+        self.user = user
         self.accept()
 
-    def _show_error(self, message: str) -> None:
+    def show_notice(self, message: str) -> None:
         self.error_label.setText(message)
         self.error_label.show()
