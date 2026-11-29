@@ -180,3 +180,7 @@ SHA-256：`bc0e0c7eb332f0b458299b76a8c3365f020311c6fffa21b10f5cb865418c7104`。
 **已知限制：** 中英混合按汉字数/英文单词数判断，数量相同且有汉字时选中译英，无线索时选英译中；比例接近、短引用或多术语文本可能误判，旧混合记录同样按此推断。没有使用真实供应商凭据验收翻译和讲解质量。
 
 **执行记录：** [中英互译计划](superpowers/plans/2026-11-29-bidirectional-translation.md)、[验收记录](acceptance.md)。本轮本地提交说明为 `feat: add automatic bilingual translation and trim input edges`。
+
+**远端同步（2026-11-29）：** 用户随后要求将本轮代码推送到远端 `main`。`git fetch origin main` 与 `git merge-base --is-ancestor origin/main main` 确认远端没有新增提交，本地仅领先功能提交 `5cefa05`，可正常快进。`git push origin main` 成功，退出码 0；`git ls-remote origin refs/heads/main` 核实远端为 `5cefa05f37f406f5c2cbda8db182203615025398`。本条推送记录另作本地提交并同步同一分支。
+
+推送前只读复核本轮 26 个文本文件的增量，未发现明显用户数据、虚拟环境、构建产物或高置信凭据签名；`git diff --check` 通过。本次仅交付既有功能提交并补充记录，没有改动业务代码或重跑业务测试；Windows ZIP 保留在本地交付目录。记录提交说明为 `docs: record bilingual translation main sync`。
