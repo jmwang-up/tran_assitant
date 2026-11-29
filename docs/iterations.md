@@ -153,3 +153,30 @@ SHA-256：`70b21220cf0b3870b3cb71d054da5fa7c32a06e2f2a6ec7993019a912031f4ea`。
 **范围与限制：** 本轮为源码交付，没有重跑业务测试或重新打包 Windows；忽略的本地账号、翻译记录、虚拟环境及 `dist/` 未纳入推送。凭据检查为有限模式检查，不构成完整秘密审计。
 
 **仓库：** [GitHub main](https://github.com/jmwang-up/tran_assitant/tree/main)。本轮记录提交说明为 `docs: record initial GitHub main delivery`。
+
+## 2026-11-29：首尾空白兼容与自动中英互译（第十一轮）
+
+**用户需求：** 文本末尾加回车或空格不应误报“句子不能跨越段落”；自动检测语言，支持中文译英文和英文译中文。
+
+**根因：** 模型句子带尾部回车时，在清理边界空白前就触发空白行校验；请求正文此前也只统一行尾，没有清理首尾空白。翻译提示、讲解引用以及结果/历史标签固定按英文原文和中文译文处理。
+
+**实际改动：**
+
+- 共用原文归一化函数，清理输入与模型原句首尾空白，保留内部换行和段落；译文边界同步清理，空白字段拒绝。原有正文完整性、句序、跨段和位置检查继续有效。
+- 新增本地中英方向识别，普通/流式请求均明确源语种、目标语种与规范化正文；保留流式逐步显示、失败不重发和迟到结果隔离。
+- 中文输入时讲解英文译文，英文输入时讲解英文原文；解析、词汇、追问、语法标题与选句统一英文侧并继续校验引用。
+- 主窗口支持中英文输入和动态目标语标签；历史详情/复制和总结材料标明各条方向，旧记录结构无需迁移。示例模式也可演示中译英。
+- 流式预览的模型原句也做边界清理，保持段落显示一致；审查后缓存任务语言方向，计时/预览更新不再反复扫描长文。
+- 更新 README、设计/规格入口、执行计划与验收记录；新增窗口→协调器→历史→追问→方向切换集成回归，全部使用示例数据。
+
+**验证：** 最终 Linux 全量 `QT_QPA_PLATFORM=offscreen XDG_CONFIG_HOME=/tmp/tran-bidirectional-final .venv/bin/python -m pytest -q -p no:cacheprovider --tb=short`，**525 passed，2 skipped**（Windows 专属），共 527 项，较上轮新增 73 项。首尾空白、双向业务、UI、历史/总结及缓存修复均先观察失败再实现；独立审查修复一项长文本计时性能问题后复审通过，无遗留阻断，另有 3 项独立复核全部通过。
+
+**Windows 验证：** Windows 11 / Python 3.12.10 x64 / PySide6 6.12.0，在临时隔离 venv 运行 `python.exe -I -B -u .build/validate_windows.py <项目路径>`，全量 **526 passed，1 skipped**（非 Windows 平台分支），退出码 0；使用随机测试注册表及进程内字体，未读取真实凭据。原生 PyInstaller 6.22.3 按现有 spec 构建，并以 `create_portable_zip.py` 归档通过；源码/测试/打包文件的构建前后快照一致。新下载 ZIP 解压后执行 `python.exe -I -B -u -X utf8 packaging/smoke_windows.py <解压目录>/translation_assistant.exe --require-icon`，显示本机账号窗口、应用图标存在，正常关闭退出码 0。
+
+**Windows 交付：** `C:\Users\jiami\Downloads\translation_assistant-windows-x64-20261129-bidirectional.zip` 及同名 `.zip.sha256`，旧下载包保留；项目 `dist/translation_assistant-windows-x64.zip` 同步更新。ZIP 为 175 项、47,633,130 字节，CRC、项目/下载副本 SHA-256 及各自校验文件通过，不含账号、登录偏好、模型设置或历史数据。完整解压新版运行，既有本机数据继续沿用。
+
+SHA-256：`bc0e0c7eb332f0b458299b76a8c3365f020311c6fffa21b10f5cb865418c7104`。
+
+**已知限制：** 中英混合按汉字数/英文单词数判断，数量相同且有汉字时选中译英，无线索时选英译中；比例接近、短引用或多术语文本可能误判，旧混合记录同样按此推断。没有使用真实供应商凭据验收翻译和讲解质量。
+
+**执行记录：** [中英互译计划](superpowers/plans/2026-11-29-bidirectional-translation.md)、[验收记录](acceptance.md)。本轮本地提交说明为 `feat: add automatic bilingual translation and trim input edges`。

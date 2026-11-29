@@ -7,6 +7,8 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 from PySide6.QtCore import QSettings, Qt
 from PySide6.QtWidgets import QToolButton, QWidget
@@ -124,6 +126,18 @@ def _ready_snapshot_without_analysis():
     )
 
 
+def _chinese_snapshot():
+    source = "会议因大雨而推迟了。"
+    translation = parse_translation(
+        "task-chinese", source,
+        {
+            "sentences": [{"source": source, "translation": "The meeting was delayed by heavy rain."}],
+            "notes": [],
+        },
+    )
+    return TaskSnapshot("task-chinese", "ready", source, translation, None, None, None)
+
+
 def _snapshot_with_notes(notes):
     payload = {
         "sentences": [{"source": S.A01_SOURCE, "translation": "会议因大雨而推迟了。"}],
@@ -161,13 +175,33 @@ def test_submit_emits_requested_with_text(qtbot):
     assert blocker.args == ["One. Two."]
 
 
+@pytest.mark.parametrize("source", [" \n 会议推迟了。 \n ", " \n One. Two. \n "])
+def test_submit_trims_outer_whitespace_without_changing_editor(qtbot, source):
+    window = MainWindow()
+    qtbot.addWidget(window)
+    window.input_box.setPlainText(source)
+    with qtbot.waitSignal(window.submit_requested) as blocker:
+        window.submit_button.click()
+    assert blocker.args == [source.strip()]
+    assert window.input_box.toPlainText() == source
+
+
+def test_input_prompts_support_chinese_and_english(qtbot):
+    window = MainWindow()
+    qtbot.addWidget(window)
+    for text in (
+        window.input_box.accessibleName(), window.input_box.placeholderText(), window.status_label.text(),
+    ):
+        assert "中文" in text and "英文" in text
+
+
 def test_blank_input_does_not_submit(qtbot):
     window = MainWindow()
     qtbot.addWidget(window)
     window.input_box.setPlainText("   \n  ")
     with qtbot.assertNotEmitted(window.submit_requested):
         window.submit_button.click()
-    assert "请输入英文内容" in window.status_label.text()
+    assert "请输入中文或英文内容" in window.status_label.text()
 
 
 # ---------------------------------------------------------------------------
@@ -325,6 +359,102 @@ def test_ready_without_analysis_status_honest(qtbot):
     qtbot.addWidget(window)
     window.render(_ready_snapshot_without_analysis())
     assert "仅中文译文" in window.status_label.text()
+
+
+def test_chinese_ready_uses_result_direction_when_input_is_edited(qtbot):
+    window = MainWindow()
+    qtbot.addWidget(window)
+    snapshot = replace(_chinese_snapshot(), source="This is a different source.")
+    window.render(snapshot)
+    assert "仅英文译文" in window.status_label.text()
+    assert window.result_view.tabs.tabText(0) == "英文译文"
+    window.input_box.setPlainText("A new English input.")
+    assert "仅英文译文" in window.status_label.text()
+    assert window.result_view.tabs.tabText(0) == "英文译文"
+
+
+def test_chinese_streaming_waits_for_and_shows_english_translation(qtbot):
+    window = MainWindow()
+    qtbot.addWidget(window)
+    window.render(replace(_chinese_snapshot(), phase="translating", translation=None))
+    assert window.result_view.tabs.tabText(0) == "英文译文"
+    assert "英文译文" in window.result_view.placeholder_label.text()
+    assert "英文译文" in window.status_label.text()
+    window.show_translation_preview("task-chinese", "The meeting was")
+    assert window.result_view.translation_label.text() == "The meeting was"
+    assert "英文译文" in window.status_label.text()
+    assert not window.result_view.copy_button.isEnabled()
+
+
+def test_task_direction_is_cached_across_ticks_previews_and_same_source_snapshots(qtbot, monkeypatch):
+    from translation_assistant.ui import main_window
+
+    calls = []
+    detect_direction = main_window.direction_for
+
+    def record_direction(source):
+        calls.append(source)
+        return detect_direction(source)
+
+    monkeypatch.setattr(main_window, "direction_for", record_direction)
+    window = MainWindow()
+    qtbot.addWidget(window)
+    calls.clear()
+    ready = _chinese_snapshot()
+    translating = replace(ready, phase="translating", translation=None)
+    window.render(translating)
+    assert calls == [ready.source]
+    for _ in range(5):
+        window._refresh_elapsed()
+        window.show_translation_preview(ready.task_id, "The meeting")
+    window.input_box.setPlainText("A different English input.")
+    window.render(translating)
+    window.render(replace(translating, task_id="same-source-new-task"))
+    window.render(replace(ready, phase="analyzing"))
+    window._refresh_elapsed()
+    window.render(ready)
+    assert calls == [ready.source]
+    assert "仅英文译文" in window.status_label.text()
+
+    english = _ready_snapshot_without_analysis()
+    window.render(english)
+    assert calls == [ready.source, english.source]
+    assert "仅中文译文" in window.status_label.text()
+    assert window.result_view.tabs.tabText(0) == "中文译文"
+
+
+def test_direction_cache_handles_initial_stop_and_clear_without_coordinator(qtbot, monkeypatch):
+    from translation_assistant.ui import main_window
+
+    calls = []
+    detect_direction = main_window.direction_for
+
+    def record_direction(source):
+        calls.append(source)
+        return detect_direction(source)
+
+    monkeypatch.setattr(main_window, "direction_for", record_direction)
+    window = MainWindow()
+    qtbot.addWidget(window)
+    calls.clear()
+    empty = TaskSnapshot("", "idle", "", None, None, None, None)
+    window.render(empty)
+    window._refresh_elapsed()
+    assert calls == []
+
+    chinese = _chinese_snapshot()
+    window.render(replace(chinese, phase="translating", translation=None))
+    window.input_box.setPlainText("A new English input.")
+    window.stop_button.click()
+    assert window.result_view.tabs.tabText(0) == "中文译文"
+    assert "已停止等待" in window.status_label.text()
+    window.clear_button.click()
+    window.clear_button.click()
+    window._refresh_elapsed()
+    assert calls == [chinese.source, "A new English input.", ""]
+    assert window.result_view.tabs.tabText(0) == "译文"
+    assert "中文或英文" in window.result_view.placeholder_label.text()
+    assert not window._progress_timer.isActive()
 
 
 def test_grammar_toggle_forwards_to_coordinator(qtbot):
@@ -514,7 +644,7 @@ def test_paste_blank_text_does_not_submit(qtbot):
     mime.setText("   \n  ")
     with qtbot.assertNotEmitted(window.submit_requested):
         window.input_box.insertFromMimeData(mime)
-    assert "请输入英文内容" in window.status_label.text()
+    assert "请输入中文或英文内容" in window.status_label.text()
 
 
 def test_non_text_paste_does_not_submit_stale_text(qtbot):

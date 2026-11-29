@@ -20,14 +20,16 @@ from translation_assistant.domain import (
     TranslationResult,
 )
 from translation_assistant.errors import InputError, InvalidModelResponse
+from translation_assistant.languages import direction_for
 from translation_assistant.model_client import ModelClient
 from translation_assistant.prompts import (
     ANALYSIS_SYSTEM_PROMPT,
     FOLLOW_UP_SYSTEM_PROMPT,
     TRANSLATION_SYSTEM_PROMPT,
+    ZH_TO_EN_TRANSLATION_SYSTEM_PROMPT,
 )
 from translation_assistant.streaming import TranslationPreview
-from translation_assistant.validation import parse_analysis, parse_translation, render_translation
+from translation_assistant.validation import normalize_source, parse_analysis, parse_translation, render_translation
 
 
 def _decode_json(response: str) -> dict[str, object]:
@@ -53,12 +55,29 @@ def _decode_json(response: str) -> dict[str, object]:
     return data
 
 
+def _translation_request(source: str) -> tuple[str, dict[str, object]]:
+    normalized = normalize_source(source)
+    if not normalized:
+        raise InputError("请输入中文或英文内容")
+    direction = direction_for(normalized)
+    prompt = ZH_TO_EN_TRANSLATION_SYSTEM_PROMPT if direction.source_language == "zh" else TRANSLATION_SYSTEM_PROMPT
+    return prompt, {
+        "source": normalized,
+        "source_language": direction.source_language,
+        "target_language": direction.target_language,
+    }
+
+
 def _build_analysis_payload(translation: TranslationResult) -> dict[str, object]:
     """组织解析请求：携带原文、逐句译文与本地稳定句子编号。"""
+    direction = direction_for(translation.normalized_source)
     return {
+        "source_language": direction.source_language,
+        "target_language": direction.target_language,
         "source": translation.normalized_source,
         "sentences": [
-            {"id": s.id, "source": s.source, "translation": s.translation}
+            {"id": s.id, "source": s.source, "translation": s.translation,
+             "english": direction.english_text(s.source, s.translation)}
             for s in translation.sentences
         ],
     }
@@ -70,11 +89,15 @@ def _build_follow_up_payload(
     history: tuple[FollowUpTurn, ...],
 ) -> dict[str, object]:
     """组织追问请求：冻结所选原句、该句解析、相关词汇、全文上下文、问题与历史。"""
+    direction = direction_for(context.normalized_source)
     return {
+        "source_language": direction.source_language,
+        "target_language": direction.target_language,
         "sentence": {
             "id": context.sentence.id,
             "source": context.sentence.source,
             "translation": context.sentence.translation,
+            "english": direction.english_text(context.sentence.source, context.sentence.translation),
         },
         "analysis": {
             "skeleton": context.analysis.skeleton,
@@ -119,19 +142,21 @@ class AnalysisService:
 
     def translate(self, task_id: str, source: str) -> TranslationResult:
         """翻译阶段：请求原文翻译，解码并校验为 ``TranslationResult``。"""
-        response = self._client.complete(TRANSLATION_SYSTEM_PROMPT, {"source": source})
+        prompt, payload = _translation_request(source)
+        response = self._client.complete(prompt, payload)
         data = _decode_json(response)
         return parse_translation(task_id, source, data)
 
     def translate_progress(
         self, task_id: str, source: str, on_preview: Callable[[str], None]
     ) -> TranslationResult:
-        """发布累计的临时中文译文，完整回复仍须通过正式校验。
+        """发布累计的临时译文，完整回复仍须通过正式校验。
 
         支持流式的客户端只发送一次流式请求。旧客户端保留普通调用行为；任何请求失败都直接
         向上报告，避免失败后重发造成重复调用或计费。
         """
-        preview = TranslationPreview(source)
+        prompt, payload = _translation_request(source)
+        preview = TranslationPreview(str(payload["source"]))
         last_preview = ""
 
         def accept_delta(delta: str) -> None:
@@ -144,9 +169,9 @@ class AnalysisService:
         client = self._client
         stream_complete = getattr(client, "stream_complete", None)
         if callable(stream_complete):
-            response = stream_complete(TRANSLATION_SYSTEM_PROMPT, {"source": source}, accept_delta)
+            response = stream_complete(prompt, payload, accept_delta)
         else:
-            response = client.complete(TRANSLATION_SYSTEM_PROMPT, {"source": source})
+            response = client.complete(prompt, payload)
         result = parse_translation(task_id, source, _decode_json(response))
         final_text = render_translation(result)
         if final_text != last_preview:

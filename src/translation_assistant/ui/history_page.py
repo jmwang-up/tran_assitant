@@ -11,20 +11,25 @@ from PySide6.QtWidgets import (
 )
 
 from translation_assistant.history_store import StorageError
+from translation_assistant.languages import direction_for
 from translation_assistant.ui.summary_dialog import SummaryRangeDialog, SummaryReportDialog
 from translation_assistant.validation import render_translation
 
 
 def _entry_text(entry) -> str:
-    parts = [entry.created_at.strftime("%Y-%m-%d %H:%M:%S"), "英文原文", entry.translation.original_source,
-             "中文译文", render_translation(entry.translation)]
+    translation = entry.translation
+    direction = direction_for(translation.normalized_source)
+    parts = [entry.created_at.strftime("%Y-%m-%d %H:%M:%S"), direction.label,
+             direction.source_label, translation.original_source,
+             direction.translation_label, render_translation(translation)]
     if entry.translation.notes:
         parts.extend(["翻译说明", "\n".join(entry.translation.notes)])
     if entry.analysis is not None:
         parts.append("语法讲解")
         for item in entry.analysis.sentences:
-            source = next((s.source for s in entry.translation.sentences if s.id == item.sentence_id), "")
-            parts.extend([source, item.skeleton, item.structure_explanation])
+            english = next((direction.english_text(s.source, s.translation)
+                            for s in translation.sentences if s.id == item.sentence_id), "")
+            parts.extend([english, item.skeleton, item.structure_explanation])
             parts.extend(f"{g.quote}：{g.plain_explanation}（{g.term}）" for g in item.grammar)
         if entry.analysis.vocabulary:
             parts.append("关键词汇")

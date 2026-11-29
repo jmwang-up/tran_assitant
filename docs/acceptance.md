@@ -305,3 +305,42 @@ Linux 最终命令：`QT_QPA_PLATFORM=offscreen XDG_CONFIG_HOME=/tmp/tran-rememb
 SHA-256：`70b21220cf0b3870b3cb71d054da5fa7c32a06e2f2a6ec7993019a912031f4ea`。
 
 升级后需正常登录一次并勾选自动登录；恢复依赖 Windows 当前系统用户，不能据此宣称跨设备同步。没有以冻结包启动检查替代真实模型质量或其他 Windows 系统版本验收。
+
+## 十六、第十一轮首尾空白兼容与自动中英互译
+
+日期：2026-11-29。执行契约见 [中英互译计划](superpowers/plans/2026-11-29-bidirectional-translation.md)。
+
+### 已实现与回归范围
+
+- 输入与模型返回的原句统一 CRLF/CR 并清理首尾空白，译文也清理边界空白；空白输入不请求模型。保留内部换行、空白行及严格的正文完整性、句序和段落约束，句子位置仍能切片还原。
+- 本地检测全文主要语言，中文译成英文、英文译成中文。普通和流式请求使用相同方向及规范化正文，只发送一次翻译请求，用户原文只进入数据字段。
+- 语法、词汇和追问统一学习英文侧，用中文讲解；中译英引用英文译文，英译中引用英文原文。引用和词汇出处继续校验，句子 ID 和上下文绑定保留。
+- 输入区支持中英文，译文页签、等待和完成状态随当前任务方向切换；编辑下一次输入不会改变现有结果方向。语法标题、展开/折叠及追问讨论句显示对应英文。
+- 历史详情、复制与总结材料逐条标注方向和语种，旧 JSON 记录无需迁移；混合方向记录重开、英文例句归属和长材料分段完整性有回归覆盖。
+- 流式预览也清理模型句子边界，避免临时预览丢失段落。独立审查发现的定时器反复扫描全文问题已修复，方向仅在任务原文变化时重算；两项计数回归先红后绿。
+
+### 验证与审查
+
+Linux 最终命令：`QT_QPA_PLATFORM=offscreen XDG_CONFIG_HOME=/tmp/tran-bidirectional-final .venv/bin/python -m pytest -q -p no:cacheprovider --tb=short`，**525 passed，2 skipped**，共 527 项；跳过项为真实 Windows DPAPI 及原生自动登录。较上一功能轮新增 73 项。
+
+真实 Qt 集成覆盖从输入框提交带尾部回车的中文，到英文译文、英文语法、逐句追问和历史落盘，再接着输入英文得到中文译文；两次正式翻译各保存一条，方向正确切换。所有输入和数据库均为临时示例数据。
+
+独立审查和缓存修复复审的规格、代码质量均通过，无遗留 Critical / Important；复审另运行缓存及完整流程的 3 项回归，全部通过。
+
+### Windows 验证与交付
+
+Windows 11 / Python 3.12.10 x64 / PySide6 6.12.0 原生全量 **526 passed，1 skipped**（非 Windows 平台分支），共 527 项，退出码 0。运行本轮临时 venv 的 `python.exe -I -B -u .build/validate_windows.py <项目路径>`；QSettings 使用随机测试注册表命名空间并清理，offscreen 字体仅在测试进程中加载。未使用真实账号或供应商凭据。
+
+原生 PyInstaller 6.22.3 按现有 `packaging/windows.spec` 构建，使用本轮隔离环境执行 `python.exe -I -B -u -m PyInstaller --noconfirm --clean --workpath <临时work> --distpath <临时dist> packaging/windows.spec`，再运行 `python.exe -I -B -u packaging/create_portable_zip.py <临时dist>/translation_assistant dist`。全部通过，源码/测试/打包文件的构建前后快照一致。
+
+新 Windows 包：`C:\Users\jiami\Downloads\translation_assistant-windows-x64-20261129-bidirectional.zip`，旁边有匹配文件名的 `.zip.sha256`；项目 `dist/translation_assistant-windows-x64.zip` 为同一包，旧下载包保留。ZIP 共 175 项、47,633,130 字节，CRC 与两处 SHA-256 校验通过，无账号、模型设置、登录偏好或历史数据文件。
+
+SHA-256：`bc0e0c7eb332f0b458299b76a8c3365f020311c6fffa21b10f5cb865418c7104`。
+
+从新下载 ZIP 解压后，运行 `python.exe -I -B -u -X utf8 packaging/smoke_windows.py <解压目录>/translation_assistant.exe --require-icon`，实际显示本机账号窗口，应用图标存在、正常关闭退出码 0。EXE 内七种图标帧与冻结 ICO 均与源码一致。测试和构建期间只用临时示例数据；启动检查按正常程序逻辑打开本机账号入口，不注册账号或发出翻译请求。
+
+完整解压新版运行，账号、个人设置与历史路径沿用；用户数据不在程序 ZIP 中。
+
+### 限制
+
+语言识别按汉字数与英文单词数判断全文主语言，不做语义理解；中英比例接近、短引用或多术语文本可能误判，其他语言未提供专门识别。旧混合语言记录也按该规则显示。未使用真实 Token 访问供应商，翻译/讲解的线上质量仍需实际使用验证。

@@ -1,6 +1,8 @@
 from datetime import date, datetime, timedelta
 from unittest.mock import patch
 
+import pytest
+
 from PySide6.QtWidgets import QMessageBox
 
 from tests.fixtures.samples import A01_SOURCE, A01_TRANSLATION_PAYLOAD
@@ -115,3 +117,64 @@ def test_history_lists_elide_long_lines(qtbot, tmp_path):
     for items in (page.entries_list, page.reports_list):
         assert items.horizontalScrollBarPolicy() == Qt.ScrollBarAlwaysOff
     assert page.reports_list.objectName() == "history-reports"
+
+
+@pytest.mark.parametrize(
+    "source,translated,source_label,translation_label,direction_label",
+    [
+        ("The meeting was postponed.", "会议被推迟了。", "英文原文", "中文译文", "英文 → 中文"),
+        ("会议被推迟了。", "The meeting was postponed.", "中文原文", "英文译文", "中文 → 英文"),
+    ],
+)
+def test_history_details_and_copy_use_each_records_languages(
+    qtbot, tmp_path, source, translated, source_label, translation_label, direction_label,
+):
+    from PySide6.QtWidgets import QApplication
+    from translation_assistant.domain import Sentence, TranslationResult
+    from translation_assistant.history_store import HistoryStore
+    from translation_assistant.ui.history_page import HistoryPage
+
+    store = HistoryStore(tmp_path / "example.sqlite3")
+    store.save_translation(TranslationResult(
+        "example", source, source,
+        (Sentence("s1", "p1", 0, len(source), source, translated),), (),
+    ))
+    page = HistoryPage(store)
+    qtbot.addWidget(page)
+    page.entries_list.setCurrentRow(0)
+
+    detail = page.entry_detail.toPlainText()
+    assert f"{source_label}\n\n{source}" in detail
+    assert f"{translation_label}\n\n{translated}" in detail
+    assert direction_label in detail
+    page.copy_button.click()
+    assert QApplication.clipboard().text() == detail
+
+
+def test_chinese_history_analysis_uses_english_translation_as_example(qtbot, tmp_path):
+    from translation_assistant.domain import (
+        AnalysisResult, GrammarPoint, Sentence, SentenceAnalysis, TranslationResult,
+    )
+    from translation_assistant.history_store import HistoryStore
+    from translation_assistant.ui.history_page import HistoryPage
+
+    source, translated = "会议被推迟了。", "The meeting was postponed."
+    store = HistoryStore(tmp_path / "example.sqlite3")
+    store.save_translation(TranslationResult(
+        "example", source, source,
+        (Sentence("s1", "p1", 0, len(source), source, translated),), (),
+    ))
+    store.save_analysis(AnalysisResult(
+        "example", (SentenceAnalysis(
+            "s1", "The meeting was postponed.", "说明会议接受了推迟这一动作。",
+            (GrammarPoint("was postponed", "过去时的被动语态。", "一般过去时被动语态"),),
+        ),), (),
+    ))
+    page = HistoryPage(store)
+    qtbot.addWidget(page)
+    page.entries_list.setCurrentRow(0)
+
+    analysis_text = page.entry_detail.toPlainText().split("语法讲解\n\n", 1)[1]
+    assert analysis_text.startswith(translated + "\n\n")
+    assert source not in analysis_text
+    assert "was postponed：过去时的被动语态。" in analysis_text

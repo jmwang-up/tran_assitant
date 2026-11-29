@@ -19,11 +19,12 @@ from translation_assistant.domain import (
     VocabularyOccurrence,
 )
 from translation_assistant.errors import InvalidModelResponse
+from translation_assistant.languages import direction_for
 
 
-def _normalize_source(source: str) -> str:
-    """把 ``\\r\\n`` 和单独的 ``\\r`` 统一成 ``\\n``，不改引号、拼写或内部空格。"""
-    return source.replace("\r\n", "\n").replace("\r", "\n")
+def normalize_source(source: str) -> str:
+    """统一行尾并去掉首尾空白，保留引号、拼写和内部空白。"""
+    return source.replace("\r\n", "\n").replace("\r", "\n").strip()
 
 
 def _contains_blank_line(text: str) -> bool:
@@ -107,7 +108,7 @@ def parse_translation(
         raise InvalidModelResponse("翻译回复缺少 notes 字段")
     notes = _require_str_list(data["notes"], "notes")
 
-    normalized = _normalize_source(source)
+    normalized = normalize_source(source)
     paragraphs = _compute_paragraphs(normalized)
 
     matched: list[Sentence] = []
@@ -115,8 +116,12 @@ def parse_translation(
     for index, raw in enumerate(raw_sentences):
         if not isinstance(raw, dict):
             raise InvalidModelResponse("翻译回复的每个句子必须是 JSON 对象")
-        sentence_source = _require_nonempty_str(raw.get("source"), "句子 source")
+        sentence_source = normalize_source(
+            _require_nonempty_str(raw.get("source"), "句子 source")
+        )
+        sentence_source = _require_nonempty_str(sentence_source, "句子 source")
         translation = _require_nonempty_str(raw.get("translation"), "句子 translation")
+        translation = _require_nonempty_str(translation.strip(), "句子 translation")
         if _contains_blank_line(sentence_source):
             raise InvalidModelResponse("句子不能跨越段落（含空白行）")
         found = normalized.find(sentence_source, cursor)
@@ -157,7 +162,7 @@ def parse_analysis(
     """校验解析阶段回复并转换成 ``AnalysisResult``。
 
     按 spec.md 第 4、5 节：解析必须覆盖翻译结果中的每个句子且不重复；语法引用必须出现
-    在对应原句中；词汇出处必须有效；相同原形、词性、含义的词汇合并出处。
+    在对应英文中（英文原文或英文译文）；词汇出处必须有效；相同原形、词性、含义的词汇合并出处。
     """
     data = _require_dict(payload, "解析")
     if "sentences" not in data:
@@ -170,6 +175,11 @@ def parse_analysis(
         raise InvalidModelResponse("解析回复的 vocabulary 必须是数组")
 
     by_id = {sentence.id: sentence for sentence in translation.sentences}
+    direction = direction_for(translation.normalized_source)
+    english_by_id = {
+        sentence.id: direction.english_text(sentence.source, sentence.translation)
+        for sentence in translation.sentences
+    }
 
     by_analysis: dict[str, dict[str, object]] = {}
     for raw in raw_sentences:
@@ -199,8 +209,8 @@ def parse_analysis(
             if not isinstance(point, dict):
                 raise InvalidModelResponse("每个语法点必须是 JSON 对象")
             quote = _require_nonempty_str(point.get("quote"), "语法 quote")
-            if quote not in sentence.source:
-                raise InvalidModelResponse("语法引用未出现在对应原句中")
+            if quote not in english_by_id[sentence.id]:
+                raise InvalidModelResponse("语法引用未出现在对应英文句子中")
             grammar.append(
                 GrammarPoint(
                     quote=quote,
@@ -245,8 +255,8 @@ def parse_analysis(
                 raise InvalidModelResponse(
                     f"词汇出处引用了未知句子编号 {occ_sentence_id}"
                 )
-            if surface not in by_id[occ_sentence_id].source:
-                raise InvalidModelResponse("词汇出处未出现在对应原句中")
+            if surface not in english_by_id[occ_sentence_id]:
+                raise InvalidModelResponse("词汇出处未出现在对应英文句子中")
             vocab_occurrence = VocabularyOccurrence(
                 sentence_id=occ_sentence_id, surface=surface
             )

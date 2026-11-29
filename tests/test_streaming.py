@@ -309,3 +309,12 @@ def test_preview_accepts_translation_before_source_and_replaces_duplicate_field(
     values = [preview.feed(char) for char in response]
     assert "新译" in values
     assert values[-1] == "新译文\n\n下一段"
+
+
+def test_preview_preserves_paragraph_break_with_model_sentence_edge_newlines():
+    preview = TranslationPreview("  你好。\r\n\r\n世界。\r\n ")
+    response = json.dumps({"sentences": [
+        {"translation": "Hello.", "source": "\t你好。\r\n"},
+        {"translation": "World.", "source": "世界。\n\n "},
+    ], "notes": []}, ensure_ascii=False)
+    assert preview.feed(response) == "Hello.\n\nWorld."

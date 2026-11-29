@@ -94,6 +94,143 @@ def test_translation_normalizes_line_endings():
     assert result.normalized_source == "One.\n\nTwo."
 
 
+@pytest.mark.parametrize(
+    "source",
+    [
+        "One.\n",
+        "One.\n\n",
+        "One.\r",
+        "One.\r\r",
+        "\r\nOne.\r\n\r\n",
+        "\t One.\t ",
+        "\u2003\u00a0One.\u3000\u202f",
+    ],
+)
+def test_translation_trims_source_boundaries_and_preserves_original(source):
+    payload = {
+        "sentences": [{"source": "One.", "translation": "一。"}],
+        "notes": [],
+    }
+
+    result = parse_translation("task-whitespace", source, payload)
+
+    assert result.original_source == source
+    assert result.normalized_source == "One."
+    sentence = result.sentences[0]
+    assert (sentence.start, sentence.end) == (0, 4)
+    assert result.normalized_source[sentence.start:sentence.end] == sentence.source
+
+
+@pytest.mark.parametrize(
+    "sentence_source",
+    [
+        "One.\n",
+        "One.\n\n",
+        "One.\r",
+        "One.\r\r",
+        "\r\nOne.\r\n\r\n",
+        "\t One.\t ",
+        "\u2003\u00a0One.\u3000\u202f",
+    ],
+)
+def test_translation_trims_model_sentence_boundaries(sentence_source):
+    payload = {
+        "sentences": [{"source": sentence_source, "translation": "一。"}],
+        "notes": [],
+    }
+
+    result = parse_translation("task-whitespace", "One.", payload)
+
+    sentence = result.sentences[0]
+    assert sentence.source == "One."
+    assert (sentence.start, sentence.end) == (0, 4)
+    assert result.normalized_source[sentence.start:sentence.end] == sentence.source
+
+
+def test_translation_normalizes_model_sentence_line_endings_without_flattening():
+    source = "\r\nOne.\r\nTwo.\r\n"
+    payload = {
+        "sentences": [{"source": "\tOne.\rTwo.\u3000", "translation": "一。二。"}],
+        "notes": [],
+    }
+
+    result = parse_translation("task-whitespace", source, payload)
+
+    assert result.original_source == source
+    assert result.normalized_source == "One.\nTwo."
+    sentence = result.sentences[0]
+    assert sentence.source == "One.\nTwo."
+    assert (sentence.start, sentence.end) == (0, len(result.normalized_source))
+    assert sentence.paragraph_id == "p001"
+
+
+def test_translation_trims_model_translation_boundaries():
+    payload = {
+        "sentences": [{"source": "One.", "translation": "\t\r\n\u3000一。\n二。\u00a0 "}],
+        "notes": [],
+    }
+
+    result = parse_translation("task-whitespace", "One.", payload)
+
+    assert result.sentences[0].translation == "一。\n二。"
+
+
+@pytest.mark.parametrize("field", ["source", "translation"])
+@pytest.mark.parametrize("blank", [" ", "\t\r\n", "\u2003\u00a0\u3000"])
+def test_translation_rejects_model_fields_containing_only_whitespace(field, blank):
+    sentence = {"source": "One.", "translation": "一。"}
+    sentence[field] = blank
+    payload = {"sentences": [sentence], "notes": []}
+
+    with pytest.raises(InvalidModelResponse, match=f"句子 {field}必须是非空字符串"):
+        parse_translation("task-whitespace", "One.", payload)
+
+
+@pytest.mark.parametrize("separator", ["\n\n", "\r\r", "\r\n\r\n", "\n \t\n", "\n\u00a0\n"])
+def test_translation_still_rejects_internal_blank_lines_after_trimming(separator):
+    source = f"One.{separator}Two."
+    payload = {
+        "sentences": [{"source": f"\t{source}\r\n", "translation": "一。二。"}],
+        "notes": [],
+    }
+
+    with pytest.raises(InvalidModelResponse, match="句子不能跨越段落"):
+        parse_translation("task-whitespace", source, payload)
+
+
+def test_translation_preserves_paragraphs_and_offsets_after_trimming():
+    source = "\u3000\r\nOne.\r\n \t\r\nTwo.\r\n\u00a0"
+    payload = {
+        "sentences": [
+            {"source": "\tOne.\n", "translation": "一。"},
+            {"source": "\r\nTwo.\u3000", "translation": "二。"},
+        ],
+        "notes": [],
+    }
+
+    result = parse_translation("task-whitespace", source, payload)
+
+    assert result.original_source == source
+    assert result.normalized_source == "One.\n \t\nTwo."
+    assert [sentence.paragraph_id for sentence in result.sentences] == ["p001", "p002"]
+    assert [(sentence.start, sentence.end) for sentence in result.sentences] == [(0, 4), (8, 12)]
+    assert all(
+        result.normalized_source[sentence.start:sentence.end] == sentence.source
+        for sentence in result.sentences
+    )
+
+
+@pytest.mark.parametrize("sentence_source", ["One. Two.", "One.  Two.", "One.\tTwo."])
+def test_translation_keeps_internal_source_whitespace_exact(sentence_source):
+    payload = {
+        "sentences": [{"source": f"\t{sentence_source}\n", "translation": "一。二。"}],
+        "notes": [],
+    }
+
+    with pytest.raises(InvalidModelResponse):
+        parse_translation("task-whitespace", "One.\nTwo.", payload)
+
+
 def test_translation_preserves_paragraph_mapping():
     payload = {
         "sentences": [

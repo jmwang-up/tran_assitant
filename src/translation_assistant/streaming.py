@@ -5,6 +5,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
+from translation_assistant.validation import normalize_source
+
 
 _ESCAPES = {'"': '"', "\\": "\\", "/": "/", "b": "\b", "f": "\f", "n": "\n", "r": "\r", "t": "\t"}
 _HEX_DIGITS = frozenset("0123456789abcdefABCDEF")
@@ -36,7 +38,7 @@ class TranslationPreview:
     """
 
     def __init__(self, source: str) -> None:
-        self._source = source.replace("\r\n", "\n").replace("\r", "\n")
+        self._source = normalize_source(source)
         self._mode = "prefix"
         self._fence_prefix = ""
         self._stack: list[_Container] = []
@@ -234,8 +236,8 @@ class TranslationPreview:
             sentence = self._sentences.setdefault(self._string_index, _SentencePreview())
             previous = self._sentences.get(self._string_index - 1)
             cursor = previous.source_end if previous and previous.source_end is not None else 0
-            source = "".join(self._string_parts)
-            found = self._source.find(source, cursor)
+            source = normalize_source("".join(self._string_parts))
+            found = self._source.find(source, cursor) if source else -1
             if found >= 0:
                 sentence.source_end = found + len(source)
                 sentence.paragraph_break = bool(re.search(r"\n[^\S\n]*\n", self._source[cursor:found]))

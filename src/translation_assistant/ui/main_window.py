@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
 )
 
 from translation_assistant.domain import TaskSnapshot
+from translation_assistant.languages import direction_for
 from translation_assistant.preferences import FONT_SIZES, Preferences
 from translation_assistant.ui.result_view import ResultView
 from translation_assistant.ui.task_runner import TaskCoordinator
@@ -46,6 +47,8 @@ class MainWindow(QMainWindow):
         self._config_complete = False
         self._grammar_enabled = False
         self._active_snapshot = TaskSnapshot("", "idle", "", None, None, None, None)
+        self._direction_source = ""
+        self._direction = direction_for("")
         self._progress_stage = None
         self._preview_received = False
         self._elapsed = QElapsedTimer()
@@ -72,7 +75,7 @@ class MainWindow(QMainWindow):
         identity.setSpacing(2)
         title = QLabel("英文阅读翻译助手")
         title.setObjectName("brand-title")
-        subtitle = QLabel("英译中 · 读懂每一句")
+        subtitle = QLabel("自动识别语言 · 中英互译")
         subtitle.setObjectName("brand-subtitle")
         identity.addWidget(title)
         identity.addWidget(subtitle)
@@ -108,7 +111,7 @@ class MainWindow(QMainWindow):
         source_layout.setContentsMargins(20, 16, 20, 16)
         source_layout.setSpacing(12)
         source_header = QHBoxLayout()
-        source_title = QLabel("英文原文")
+        source_title = QLabel("中文或英文原文")
         source_title.setObjectName("source-title")
         source_header.addWidget(source_title)
         source_header.addStretch(1)
@@ -121,8 +124,8 @@ class MainWindow(QMainWindow):
         source_layout.addLayout(source_header)
         self.input_box = _PasteAwarePlainTextEdit()
         self.input_box.setObjectName("source-input")
-        self.input_box.setAccessibleName("英文原文")
-        self.input_box.setPlaceholderText("在这里输入或粘贴英文…\n\n支持一句话，也支持整段资料。")
+        self.input_box.setAccessibleName("中文或英文原文")
+        self.input_box.setPlaceholderText("在这里输入或粘贴中文或英文…\n\n自动识别语言，支持一句话或整段资料。")
         self.input_box.pasted.connect(self._on_submit)
         self.paste_button.clicked.connect(self.input_box.paste)
         self.clear_button.clicked.connect(self._clear_input)
@@ -162,7 +165,7 @@ class MainWindow(QMainWindow):
         self.progress_bar.hide()
         layout.addWidget(self.progress_bar)
         status_row = QHBoxLayout()
-        self.status_label = QLabel("就绪 · 粘贴英文即可开始")
+        self.status_label = QLabel("就绪 · 粘贴中文或英文即可开始")
         self.status_label.setObjectName("status-label")
         self.status_label.setTextFormat(Qt.PlainText)
         self.status_label.setWordWrap(True)
@@ -189,9 +192,9 @@ class MainWindow(QMainWindow):
         self.apply_preferences()
 
     def _on_submit(self) -> None:
-        text = self.input_box.toPlainText()
-        if not text.strip():
-            self.status_label.setText("请输入英文内容")
+        text = self.input_box.toPlainText().strip()
+        if not text:
+            self.status_label.setText("请输入中文或英文内容")
             return
         self.status_label.setText("正在翻译")
         self.submit_requested.emit(text)
@@ -199,6 +202,10 @@ class MainWindow(QMainWindow):
     def render(self, snapshot: TaskSnapshot) -> None:
         new_translation = snapshot.phase == "translating" and (snapshot.task_id, snapshot.phase) != self._progress_stage
         self._active_snapshot = snapshot
+        source = snapshot.translation.normalized_source if snapshot.translation else snapshot.source
+        if source != self._direction_source:
+            self._direction_source = source
+            self._direction = direction_for(source)
         if new_translation:
             self._preview_received = False
         self._update_status(snapshot)
@@ -298,7 +305,7 @@ class MainWindow(QMainWindow):
         else:
             self._progress_stage = None
             self._progress_timer.stop()
-            text = "翻译完成（仅中文译文）" if snapshot.phase == "ready" and snapshot.analysis is None else _PHASE_TEXT.get(snapshot.phase, snapshot.phase)
+            text = f"翻译完成（仅{self._direction.translation_label}）" if snapshot.phase == "ready" and snapshot.analysis is None else _PHASE_TEXT.get(snapshot.phase, snapshot.phase)
             if snapshot.error_message:
                 text += f"：{snapshot.error_message}"
             self.status_label.setText(text)
@@ -308,10 +315,11 @@ class MainWindow(QMainWindow):
         if snapshot.phase not in ("translating", "analyzing"):
             return
         seconds = self._elapsed.elapsed() / 1000 if self._elapsed.isValid() else 0
+        direction = self._direction
         if snapshot.phase == "translating":
-            text = "正在生成译文" if self._preview_received else "正在翻译 · 等待模型响应"
+            text = f"正在生成{direction.translation_label}" if self._preview_received else f"正在翻译 · 等待模型生成{direction.translation_label}"
         else:
-            text = "译文已就绪 · 正在讲解语法"
+            text = f"{direction.translation_label}已就绪 · 正在讲解英语语法"
         self.status_label.setText(f"{text} · {seconds:.1f} 秒")
 
     def _update_retry_buttons(self, snapshot: TaskSnapshot) -> None:

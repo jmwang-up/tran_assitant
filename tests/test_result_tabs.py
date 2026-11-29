@@ -13,12 +13,15 @@ from translation_assistant.ui.result_view import ResultView
 from translation_assistant.validation import parse_analysis, parse_translation
 
 
-def _snapshot(*, task_id="tabs-task", source="Use <b>bold</b> tags.", analysis=False):
+def _snapshot(
+    *, task_id="tabs-task", source="Use <b>bold</b> tags.",
+    translation_text="使用 <b>粗体</b> 标签。", analysis=False,
+):
     translation = parse_translation(
         task_id,
         source,
         {
-            "sentences": [{"source": source, "translation": "使用 <b>粗体</b> 标签。"}],
+            "sentences": [{"source": source, "translation": translation_text}],
             "notes": ["尖括号按原样保留。"],
         },
     )
@@ -52,7 +55,8 @@ def _view(qtbot):
 def test_results_have_only_translation_and_grammar_tabs(qtbot):
     view = _view(qtbot)
     assert isinstance(view.tabs, QTabWidget)
-    assert [view.tabs.tabText(i) for i in range(view.tabs.count())] == ["中文译文", "语法讲解"]
+    assert [view.tabs.tabText(i) for i in range(view.tabs.count())] == ["译文", "语法讲解"]
+    assert "中文或英文" in view.placeholder_label.text()
     assert view.tabs.currentIndex() == 0
     assert view.placeholder_label.isVisible()
     assert not view.copy_button.isEnabled()
@@ -71,6 +75,60 @@ def test_copy_translation_uses_final_plain_text(qtbot):
     assert QApplication.clipboard().text() == "使用 <b>粗体</b> 标签。"
     assert view.translation_label.textFormat() == Qt.PlainText
     assert view.translation_label.textInteractionFlags() & Qt.TextSelectableByMouse
+
+
+def test_chinese_translation_tab_and_copy_use_english(qtbot):
+    view = _view(qtbot)
+    snapshot = _snapshot(source="使用粗体标签。", translation_text="Use <b>bold</b> tags.")
+    view.render(snapshot)
+    assert view.tabs.tabText(0) == "英文译文"
+    assert view.translation_label.text() == "Use <b>bold</b> tags."
+    view.copy_button.click()
+    assert QApplication.clipboard().text() == "Use <b>bold</b> tags."
+
+
+@pytest.mark.parametrize("first_chinese", [False, True])
+def test_switching_direction_clears_previous_result_and_updates_waiting_label(qtbot, first_chinese):
+    view = _view(qtbot)
+    chinese = _snapshot(task_id="chinese", source="使用粗体标签。", translation_text="Use bold tags.")
+    english = _snapshot(task_id="english")
+    first, second = (chinese, english) if first_chinese else (english, chinese)
+    view.render(first)
+    target_label = "中文译文" if first_chinese else "英文译文"
+    view.render(replace(second, phase="translating", translation=None))
+    assert view.tabs.tabText(0) == target_label
+    assert target_label in view.placeholder_label.text()
+    assert view.translation_label.text() == ""
+    assert not view.copy_button.isEnabled()
+    view.show_translation_preview("New preview")
+    view.render(replace(first, phase="translating", translation=None))
+    assert view.tabs.tabText(0) == ("英文译文" if first_chinese else "中文译文")
+    assert view.translation_label.text() == ""
+
+
+@pytest.mark.parametrize("chinese", [False, True])
+def test_grammar_sentence_and_followup_use_english_through_disclosure_toggle(qtbot, chinese):
+    source, translated = (
+        ("使用粗体标签。", "Use <b>bold</b> tags.") if chinese
+        else ("Use <b>bold</b> tags.", "使用粗体标签。")
+    )
+    view = _view(qtbot)
+    view.set_grammar_enabled(True)
+    snapshot = _snapshot(source=source, translation_text=translated, analysis=True)
+    view.render(snapshot)
+    header = view.findChild(QToolButton, "sentence-header-s001")
+    label = header.findChild(QLabel, "sentence-source-s001")
+    expected = "Use <b>bold</b> tags."
+    assert expected in header.text()
+    assert expected in label.text()
+    for _ in range(2):
+        with qtbot.waitSignal(view.sentence_selected) as selected:
+            header.click()
+        assert selected.args == ["s001"]
+        assert expected in label.text()
+        assert expected in view.discussed_sentence_label.text()
+        assert "英文句子" in view.discussed_sentence_label.text()
+    assert snapshot.translation.sentences[0].source == source
 
 
 def test_copy_action_uses_tab_corner_and_only_shows_for_translation(qtbot):

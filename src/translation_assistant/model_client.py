@@ -18,7 +18,9 @@ from translation_assistant.errors import InvalidModelResponse, ModelRequestError
 from translation_assistant.prompts import (
     ANALYSIS_SYSTEM_PROMPT,
     TRANSLATION_SYSTEM_PROMPT,
+    ZH_TO_EN_TRANSLATION_SYSTEM_PROMPT,
 )
+from translation_assistant.validation import normalize_source
 
 
 class ModelClient(Protocol):
@@ -287,14 +289,15 @@ class SampleClient:
     """
 
     def complete(self, system_prompt: str, payload: dict[str, object]) -> str:
-        if system_prompt == TRANSLATION_SYSTEM_PROMPT:
+        if system_prompt in (TRANSLATION_SYSTEM_PROMPT, ZH_TO_EN_TRANSLATION_SYSTEM_PROMPT):
             source = str(payload["source"])
-            normalized = source.replace("\r\n", "\n").replace("\r", "\n")
+            normalized = normalize_source(source)
             segments = self._split_paragraphs(normalized)
             if not segments:
                 segments = [normalized] if normalized else [""]
             sentences = [
-                {"source": segment, "translation": f"（示例译文）{segment}"}
+                {"source": segment, "translation": "Sample translation for demonstration."
+                 if system_prompt == ZH_TO_EN_TRANSLATION_SYSTEM_PROMPT else f"（示例译文）{segment}"}
                 for segment in segments
             ]
             return json.dumps(

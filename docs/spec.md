@@ -1,5 +1,7 @@
 # Windows 英文阅读翻译助手 Implementation Plan
 
+> **版本说明（2026-11-29）：** 新增自动中英互译与首尾空白兼容。输入/模型原句统一行尾并清理边界空白，真实内部段落约束继续有效；语法与词汇引用绑定当前英文侧。新增契约见 [中英互译执行计划](superpowers/plans/2026-11-29-bidirectional-translation.md)，覆盖下文首版的英文单向文案与仅统一行尾的规则。
+
 > **版本说明（2026-11-23）：** 下文保留首版执行规格和当时的“先不开发”阶段说明。用户后续已授权并完成多轮开发，实际完成情况以 [acceptance.md](acceptance.md) 与 [iterations.md](iterations.md) 为准。本机账号、翻译记录和智能总结的新增行为及接口见 [本轮执行计划](superpowers/plans/2026-11-23-local-accounts-history-summary.md)；不包含账号云同步。
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking. 当前用户要求先不开发；本文件只定义执行规格，不授权执行下面的开发任务。
