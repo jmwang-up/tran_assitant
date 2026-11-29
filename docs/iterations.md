@@ -131,3 +131,25 @@ SHA-256：`70b21220cf0b3870b3cb71d054da5fa7c32a06e2f2a6ec7993019a912031f4ea`。
 **使用与限制：** 升级后登录一次并勾选“下次自动登录”，以后直接关闭再打开即可恢复。主动退出会关闭该选项。自动登录依赖当前 Windows 用户的保护能力，不提供跨设备登录同步；真实模型质量验证范围不变，未使用用户密码或 Token 进行测试。
 
 **记录与提交：** [执行计划](superpowers/plans/2026-11-24-remember-login.md)、[验收记录](acceptance.md)；本轮本地提交说明 `feat: remember accounts and restore protected Windows logins`。
+
+## 2026-11-29：首次同步 GitHub main（第十轮）
+
+**用户需求：** 将现有代码推送到 `https://github.com/jmwang-up/tran_assitant.git` 的 `main` 分支。
+
+**实际操作：**
+
+- 确认本地 `main` 工作区干净，目标仓库为空，当前账号有推送权限。
+- 新增 `origin` 指向用户指定仓库，通过普通推送上传现有提交，并建立 `main` 对 `origin/main` 的跟踪关系；保留全部已有提交历史。
+- 本轮没有修改业务代码；源码、测试、设计/执行文档与构建脚本随已有提交上传。本条交付记录另作本地提交，同步到同一分支。
+
+**验证：**
+
+- `gh repo view jmwang-up/tran_assitant --json nameWithOwner,url,isEmpty,defaultBranchRef,viewerPermission` 确认首次推送前仓库为空，权限为 `ADMIN`。
+- 只读复核覆盖 `main` 可达的 36 个提交、115 个历史路径和 232 个唯一 blob，未发现明显的账号/历史数据库、登录凭据文件、虚拟环境或构建产物；有限的 Token 与私钥签名检测无命中，未输出凭据内容。
+- `git diff --check` 通过，退出码 0。
+- `git push -u origin main` 成功，退出码 0，远端新建 `main` 分支。
+- `git ls-remote origin refs/heads/main` 返回 `ffaabc58efa03c9c66bb996f8286ae1ad3abd3ca`，与首次推送的本地功能提交一致。记录归档后再以普通推送同步，并复核最终分支一致性。
+
+**范围与限制：** 本轮为源码交付，没有重跑业务测试或重新打包 Windows；忽略的本地账号、翻译记录、虚拟环境及 `dist/` 未纳入推送。凭据检查为有限模式检查，不构成完整秘密审计。
+
+**仓库：** [GitHub main](https://github.com/jmwang-up/tran_assitant/tree/main)。本轮记录提交说明为 `docs: record initial GitHub main delivery`。
