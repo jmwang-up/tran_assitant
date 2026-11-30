@@ -21,10 +21,47 @@ _PHASE_TEXT = {"idle": "就绪", "translating": "正在翻译", "analyzing": "�
 class _PasteAwarePlainTextEdit(QPlainTextEdit):
     pasted = Signal()
 
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._paste_in_progress = False
+
+    def paste(self) -> None:
+        """Notify after the paste command completes, including native insertion paths."""
+        revision = self.document().revision()
+        self._paste_in_progress = True
+        try:
+            super().paste()
+        finally:
+            self._paste_in_progress = False
+        if self.document().revision() != revision:
+            self.pasted.emit()
+
     def insertFromMimeData(self, source: QMimeData) -> None:
         if source.hasText():
             super().insertFromMimeData(source)
-            self.pasted.emit()
+            if not self._paste_in_progress:
+                self.pasted.emit()
+
+    def keyPressEvent(self, event) -> None:
+        if event.matches(QKeySequence.Paste):
+            self.paste()
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+    def createStandardContextMenu(self, position=None):
+        menu = super().createStandardContextMenu() if position is None else super().createStandardContextMenu(position)
+        for action in menu.actions():
+            if action.objectName() == "edit-paste":
+                action.triggered.disconnect()
+                action.triggered.connect(self.paste)
+                break
+        return menu
+
+    def contextMenuEvent(self, event) -> None:
+        menu = self.createStandardContextMenu(event.pos())
+        menu.setAttribute(Qt.WA_DeleteOnClose)
+        menu.popup(event.globalPos())
 
 
 class MainWindow(QMainWindow):

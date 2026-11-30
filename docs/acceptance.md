@@ -344,3 +344,27 @@ SHA-256：`bc0e0c7eb332f0b458299b76a8c3365f020311c6fffa21b10f5cb865418c7104`。
 ### 限制
 
 语言识别按汉字数与英文单词数判断全文主语言，不做语义理解；中英比例接近、短引用或多术语文本可能误判，其他语言未提供专门识别。旧混合语言记录也按该规则显示。未使用真实 Token 访问供应商，翻译/讲解的线上质量仍需实际使用验证。
+
+## 十七、第十二轮粘贴自动翻译兼容兜底
+
+日期：2026-11-30。用户报告正文粘贴成功但不自动翻译；原源码和 11/29 冻结版本的普通路径均能工作，没有直接复现用户环境的原始原因。
+
+已将五个显式入口统一到粘贴命令层：`Ctrl+V`、`Shift+Insert`、右键菜单、粘贴按钮及 `paste()`。内容写入后明确通知一次，并抑制命令内重复 MIME 通知。直接 MIME 插入仍可触发；普通手打、程序赋值、撤销不发起自动翻译；粘贴后整段输入为空或没有插入任何内容时也不发请求。
+
+专项回归 30 项，包括真实菜单事件、MIME 通知缺失的故障注入、同文替换/连续粘贴、空白/非文本，以及中英双向的译文生成、请求只发一次和历史只写一次。旧逻辑在故障注入场景中 10 项失败，这证明结构性兜底缺口，不冒充用户现场根因。审查发现并修复菜单期间输入框销毁导致的已删除对象异常，新增回归先红后绿。
+
+Linux 最终命令 `QT_QPA_PLATFORM=offscreen XDG_CONFIG_HOME=/tmp/tran-paste-final-verified .venv/bin/python -m pytest -q -p no:cacheprovider --tb=short`，**555 passed、2 skipped**；Windows 隔离快照全量 **556 passed、1 skipped**，退出码均为 0，共 557 项。Windows qwindows 私有 station 的粘贴专项 **30 passed**，另有 SampleClient 双语全链路 8 例通过。
+
+独立规格与质量审查通过；菜单生命周期修正后复审另跑 3 项通过，无遗留重要问题。`git diff --check` 通过。
+
+### Windows 交付
+
+隔离快照使用 Python 3.12.10 / PySide6 6.12.0 / PyInstaller 6.22.3 原生构建。按现有 `packaging/windows.spec` 与 `create_portable_zip.py` 生成新包，验证和构建期间的源/测试/打包快照一致；新冻结入口与五个相关模块、七种 EXE 图标及 Qt ICO 检查通过。
+
+`C:\Users\jiami\Downloads\translation_assistant-windows-x64-20261130-paste-fix.zip`，同名 `.zip.sha256`，旧下载保留；项目 `dist/translation_assistant-windows-x64-20261130-paste-fix.zip` 与通用最新 ZIP 是同一内容。**175 项、47,632,183 字节**，CRC、运行时、各副本和实际文件名的校验文件均通过，不包含本机账号、模型配置、登录状态或历史数据。
+
+SHA-256：`7a24b867310168aec524caa9ce5a878dcfbeb8d1f002e40557d31e1f6f9faf2e`。
+
+实际 Downloads 新包重新解压到全新空目录，以隔离 `USERPROFILE` 在默认桌面，通过临时包装器执行原始 `packaging/smoke_windows.py <解压目录>/translation_assistant.exe --require-icon --expect login`（Python 使用 `-I -B -u -X utf8`），显示本机账号登录窗口，图标存在、应用退出码 0；不注册或翻译，也不读取真实用户配置。首次临时验证有 `WinError32` 目录回收失败；包装器仅对临时回收容错，第二次全新目录启动及回收均通过。产品与正式构建脚本没有因验证工具问题而改动。本轮 Windows 临时环境、快照、隔离 profile 及示例数据已全部清理。
+
+证据范围为显式入口及漏 MIME 通知的故障注入；用户现场原始根因尚未直接复现。没有将第三方工具模拟普通逐字输入的特殊方式列为已验收。

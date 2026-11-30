@@ -184,3 +184,30 @@ SHA-256：`bc0e0c7eb332f0b458299b76a8c3365f020311c6fffa21b10f5cb865418c7104`。
 **远端同步（2026-11-29）：** 用户随后要求将本轮代码推送到远端 `main`。`git fetch origin main` 与 `git merge-base --is-ancestor origin/main main` 确认远端没有新增提交，本地仅领先功能提交 `5cefa05`，可正常快进。`git push origin main` 成功，退出码 0；`git ls-remote origin refs/heads/main` 核实远端为 `5cefa05f37f406f5c2cbda8db182203615025398`。本条推送记录另作本地提交并同步同一分支。
 
 推送前只读复核本轮 26 个文本文件的增量，未发现明显用户数据、虚拟环境、构建产物或高置信凭据签名；`git diff --check` 通过。本次仅交付既有功能提交并补充记录，没有改动业务代码或重跑业务测试；Windows ZIP 保留在本地交付目录。记录提交说明为 `docs: record bilingual translation main sync`。
+
+## 2026-11-30：粘贴完成自动翻译的命令层兜底（第十二轮）
+
+**用户反馈：** 粘贴后正文出现，但没有自动开始翻译；用户表示多种粘贴方式都遇到该现象。
+
+**排查边界：** 现有源码仍保留 `pasted → _on_submit`，11/29 交付 ZIP 中的相关字节码与源码一致。原逻辑的常规路径在 Linux、Windows offscreen 和私有 window station 的 qwindows 验证中均正常；没有直接复现用户环境的原始漏触发，不能将其归因为已证实的 Qt 或打包故障。原有测试仅直接调用 MIME 插入方法，遗漏了真实粘贴入口及漏通知场景。
+
+**实际改动：**
+
+- `Ctrl+V`、`Shift+Insert`、右键菜单、上方粘贴按钮及直接 `paste()` 统一进入显式粘贴命令。以文档修订判断是否写入内容，完成后明确发出一次通知，不再只依赖 MIME 插入回调。
+- 命令执行期间抑制重复 MIME 通知，保留直接 MIME 插入的原有触发；普通手打、程序赋值和撤销不自动提交。粘贴后整段输入为空或没有插入任何内容时，不发出翻译请求。
+- 右键菜单保留标准编辑动作，粘贴动作改接统一命令；使用自动关闭销毁的非阻塞菜单，修复审查发现的输入框销毁后访问已删除菜单异常。
+- 新增真实剪贴板、真实菜单事件、连续粘贴、同文替换、无效内容及双语翻译/历史只保存一次等回归；更新使用说明和验收记录。
+
+**失败与修复证据：** 将 MIME 回调暂替换为 Qt 原生插入（故障注入，模拟正文已出现但缺少通知），旧代码 **10 failed、10 passed**；完成统一命令后这些案例通过。菜单打开时删除输入框的新增回归也先观察到 `RuntimeError`，改用 `WA_DeleteOnClose + popup()` 后通过。当前粘贴专项为 30 项。
+
+**最终验证：** Linux 命令 `QT_QPA_PLATFORM=offscreen XDG_CONFIG_HOME=/tmp/tran-paste-final-verified .venv/bin/python -m pytest -q -p no:cacheprovider --tb=short`，**555 passed、2 skipped**（Windows 专属），退出码 0。Windows 11 / Python 3.12.10 / PySide6 6.12.0 隔离快照全量为 **556 passed、1 skipped**（非 Windows 分支），退出码 0；共 557 项，新增 30 项。Windows 私有 station 的 qwindows 专项 **30 passed**，另有双语全链路 8 例通过。独立审查及菜单生命周期复审均通过，无遗留重要问题；`git diff --check` 通过。
+
+**Windows 交付：** 使用隔离 Python 3.12.10 / PyInstaller 6.22.3 按现有 `packaging/windows.spec` 构建，`create_portable_zip.py` 归档。新包为 `C:\Users\jiami\Downloads\translation_assistant-windows-x64-20261130-paste-fix.zip` 及匹配文件名的 `.zip.sha256`，旧下载包保留；项目 `dist/` 同名日期包和通用 `translation_assistant-windows-x64.zip` 均已核对为本轮版本。ZIP **175 项、47,632,183 字节**，CRC、各副本/校验文件、运行时及无用户数据路径检查通过，EXE 的七张图标与 Qt ICO 均匹配源码。
+
+SHA-256：`7a24b867310168aec524caa9ce5a878dcfbeb8d1f002e40557d31e1f6f9faf2e`。
+
+从实际下载 ZIP 在全新目录解压，通过隔离 `USERPROFILE` 的临时包装器执行原始 `packaging/smoke_windows.py <解压目录>/translation_assistant.exe --require-icon --expect login`（Python 使用 `-I -B -u -X utf8`），实际显示本机账号窗口、图标存在，应用正常退出码 0；没有注册或发出翻译请求。源/测试/打包文件在验证、构建前后快照一致，冻结入口及五个相关模块也与验证源码逐一匹配。首次验证的临时目录回收曾遇 `WinError32`，临时验证包装器仅容忍目录回收异常，未放宽启动/图标/退出检查；第二次新目录验证启动与清理均成功，未修改产品或正式打包脚本。所有本轮临时环境和示例数据均已清理，辅助进程自行退出，没有终止其他进程。
+
+**已知限制：** 尚未直接复现用户环境的原始漏触发原因，需以新包现场试用继续确认。第三方剪贴板工具把内容模拟为普通逐字键盘输入的特殊方式未实测；普通手打保持手动翻译。测试使用生成例文和临时账号/记录；Windows qwindows 粘贴测试在私有 window station 运行，没有操作用户 WinSta0 剪贴板或读取真实凭据。
+
+本轮提交说明为 `fix: submit translations after explicit paste commands`。
