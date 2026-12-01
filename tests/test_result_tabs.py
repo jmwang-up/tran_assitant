@@ -73,7 +73,8 @@ def test_copy_translation_uses_final_plain_text(qtbot):
     assert view.copy_button.isEnabled()
     view.copy_button.click()
     assert QApplication.clipboard().text() == "使用 <b>粗体</b> 标签。"
-    assert view.translation_label.textFormat() == Qt.PlainText
+    assert view.translation_label.toPlainText() == "使用 <b>粗体</b> 标签。"
+    assert view.translation_label.isReadOnly()
     assert view.translation_label.textInteractionFlags() & Qt.TextSelectableByMouse
 
 
@@ -253,10 +254,18 @@ def test_long_text_fully_wraps_and_its_end_remains_reachable(qtbot, page):
     view.render(snapshot)
     scroll = view.findChild(QScrollArea, f"{page}-scroll")
     qtbot.waitUntil(lambda: scroll.verticalScrollBar().maximum() > 0)
-    labels = [label for label in view.findChildren(QLabel) if text in label.text()]
-    assert len(labels) == 1
-    label = labels[0]
-    assert label.height() >= label.heightForWidth(label.width())
-    scroll.verticalScrollBar().setValue(scroll.verticalScrollBar().maximum())
-    bottom = label.mapTo(scroll.viewport(), QPoint(0, label.height() - 1))
-    assert 0 <= bottom.y() < scroll.viewport().height()
+    if page == "translation":
+        label = view.translation_label
+        assert label.toPlainText() == text
+        assert label.viewport().height() >= label.document().size().height()
+    else:
+        labels = [label for label in view.findChildren(QLabel) if text in label.text()]
+        assert len(labels) == 1
+        label = labels[0]
+        assert label.height() >= label.heightForWidth(label.width())
+    def bottom_reachable():
+        scroll.verticalScrollBar().setValue(scroll.verticalScrollBar().maximum())
+        bottom = label.mapTo(scroll.viewport(), QPoint(0, label.height() - 1))
+        return 0 <= bottom.y() < scroll.viewport().height()
+
+    qtbot.waitUntil(bottom_reachable)

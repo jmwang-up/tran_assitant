@@ -29,6 +29,7 @@ from translation_assistant.prompts import (
     ZH_TO_EN_TRANSLATION_SYSTEM_PROMPT,
 )
 from translation_assistant.streaming import TranslationPreview
+from translation_assistant.terminology import Terminology
 from translation_assistant.validation import normalize_source, parse_analysis, parse_translation, render_translation
 
 
@@ -55,22 +56,30 @@ def _decode_json(response: str) -> dict[str, object]:
     return data
 
 
-def _translation_request(source: str) -> tuple[str, dict[str, object]]:
+def _translation_request(
+    source: str, source_language: str | None, terminology: Terminology
+) -> tuple[str, dict[str, object]]:
     normalized = normalize_source(source)
     if not normalized:
         raise InputError("请输入中文或英文内容")
-    direction = direction_for(normalized)
+    direction = direction_for(normalized, source_language)
     prompt = ZH_TO_EN_TRANSLATION_SYSTEM_PROMPT if direction.source_language == "zh" else TRANSLATION_SYSTEM_PROMPT
-    return prompt, {
+    payload: dict[str, object] = {
         "source": normalized,
         "source_language": direction.source_language,
         "target_language": direction.target_language,
     }
+    if terminology.domain:
+        payload["domain"] = terminology.domain
+    matched_terms = terminology.matching_terms(normalized, direction)
+    if matched_terms:
+        payload["glossary"] = matched_terms
+    return prompt, payload
 
 
 def _build_analysis_payload(translation: TranslationResult) -> dict[str, object]:
     """组织解析请求：携带原文、逐句译文与本地稳定句子编号。"""
-    direction = direction_for(translation.normalized_source)
+    direction = translation.direction
     return {
         "source_language": direction.source_language,
         "target_language": direction.target_language,
@@ -89,7 +98,7 @@ def _build_follow_up_payload(
     history: tuple[FollowUpTurn, ...],
 ) -> dict[str, object]:
     """组织追问请求：冻结所选原句、该句解析、相关词汇、全文上下文、问题与历史。"""
-    direction = direction_for(context.normalized_source)
+    direction = direction_for(context.normalized_source, context.source_language)
     return {
         "source_language": direction.source_language,
         "target_language": direction.target_language,
@@ -140,22 +149,26 @@ class AnalysisService:
         """替换当前使用的模型客户端（配置变更或切换未配置占位时使用）。"""
         self._client = client
 
-    def translate(self, task_id: str, source: str) -> TranslationResult:
+    def translate(
+        self, task_id: str, source: str, *, source_language: str | None = None,
+        terminology: Terminology = Terminology(),
+    ) -> TranslationResult:
         """翻译阶段：请求原文翻译，解码并校验为 ``TranslationResult``。"""
-        prompt, payload = _translation_request(source)
+        prompt, payload = _translation_request(source, source_language, terminology)
         response = self._client.complete(prompt, payload)
         data = _decode_json(response)
-        return parse_translation(task_id, source, data)
+        return parse_translation(task_id, source, data, source_language=str(payload["source_language"]))
 
     def translate_progress(
-        self, task_id: str, source: str, on_preview: Callable[[str], None]
+        self, task_id: str, source: str, on_preview: Callable[[str], None], *,
+        source_language: str | None = None, terminology: Terminology = Terminology(),
     ) -> TranslationResult:
         """发布累计的临时译文，完整回复仍须通过正式校验。
 
         支持流式的客户端只发送一次流式请求。旧客户端保留普通调用行为；任何请求失败都直接
         向上报告，避免失败后重发造成重复调用或计费。
         """
-        prompt, payload = _translation_request(source)
+        prompt, payload = _translation_request(source, source_language, terminology)
         preview = TranslationPreview(str(payload["source"]))
         last_preview = ""
 
@@ -172,7 +185,7 @@ class AnalysisService:
             response = stream_complete(prompt, payload, accept_delta)
         else:
             response = client.complete(prompt, payload)
-        result = parse_translation(task_id, source, _decode_json(response))
+        result = parse_translation(task_id, source, _decode_json(response), source_language=str(payload["source_language"]))
         final_text = render_translation(result)
         if final_text != last_preview:
             on_preview(final_text)

@@ -36,12 +36,16 @@ _EN_TO_ZH = TranslationDirection("en", "zh")
 _ZH_TO_EN = TranslationDirection("zh", "en")
 
 
-def direction_for(source: str) -> TranslationDirection:
-    """比较汉字数与英文单词数判断主要语言；平局有汉字时选中译英。
+def direction_for(source: str, source_language: str | None = None) -> TranslationDirection:
+    """优先采用指定的原文语言，否则比较汉字数与英文单词数判断主要语言。
 
     英文术语按单词计数，避免少数较长的产品名掩盖中文正文。无语言线索时沿用
     英译中。这里只处理中文和英文，不能识别所有自然语言或无歧义判断混合文本。
     """
+    if source_language == "en":
+        return _EN_TO_ZH
+    if source_language == "zh":
+        return _ZH_TO_EN
     chinese_characters = sum(
         unicodedata.name(char, "").startswith(("CJK UNIFIED IDEOGRAPH-", "CJK COMPATIBILITY IDEOGRAPH-"))
         for char in source

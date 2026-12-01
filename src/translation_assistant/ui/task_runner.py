@@ -17,6 +17,8 @@ from typing import Callable
 from PySide6.QtCore import QObject, Signal
 
 from translation_assistant.analysis_service import AnalysisService
+from translation_assistant.languages import direction_for
+from translation_assistant.terminology import Terminology
 from translation_assistant.domain import (
     AnalysisResult,
     FollowUpContext,
@@ -80,6 +82,10 @@ class TaskCoordinator(QObject):
         self._task_id: str | None = None
         self._phase = "idle"
         self._source = ""
+        self._direction_mode = "auto"
+        self._terminology = Terminology()
+        self._source_language: str | None = None
+        self._task_options = {}
         self._translation: TranslationResult | None = None
         self._analysis: AnalysisResult | None = None
         self._error_code: str | None = None
@@ -106,6 +112,7 @@ class TaskCoordinator(QObject):
             analysis=self._analysis,
             error_code=self._error_code,
             error_message=self._error_message,
+            source_language=self._source_language,
         )
 
     @property
@@ -116,10 +123,20 @@ class TaskCoordinator(QObject):
     # 公共方法
     # ------------------------------------------------------------------
 
+    def set_translation_preferences(self, direction_mode: str, terminology: Terminology) -> None:
+        """修改下一次提交的偏好，进行中的翻译、重试和追问继续使用原设置。"""
+        self._direction_mode = direction_mode
+        self._terminology = terminology
+
     def submit(self, source: str) -> str:
         task_id = uuid.uuid4().hex
         self._task_id = task_id
         self._source = source
+        self._source_language = direction_for(source, self._direction_mode).source_language
+        # 默认调用保留旧服务适配器的两个位置参数。显式偏好在提交时冻结，供重试复用。
+        self._task_options = {}
+        if self._direction_mode in ("en", "zh") or self._terminology != Terminology():
+            self._task_options = {"source_language": self._source_language, "terminology": self._terminology}
         self._translation = None
         self._analysis = None
         self._error_code = None
@@ -206,6 +223,7 @@ class TaskCoordinator(QObject):
             analysis=sentence_analysis,
             vocabulary=self._analysis.vocabulary,
             normalized_source=self._translation.normalized_source,
+            source_language=self._translation.source_language,
         )
         history = tuple(self._follow_up_history.get(sentence.id, []))
         self._last_question = question
@@ -274,6 +292,8 @@ class TaskCoordinator(QObject):
             return
         self._task_id = None
         self._source = ""
+        self._source_language = None
+        self._task_options = {}
         self._translation = None
         self._analysis = None
         self._selected_sentence_id = None
@@ -290,8 +310,9 @@ class TaskCoordinator(QObject):
 
     def _spawn_translation(self, token: RequestToken, source: str) -> None:
         progressive = getattr(self._service, "translate_progress", None)
-        operation = (lambda emit: progressive(token.task_id, source, emit)) if callable(progressive) else None
-        self._spawn(token, lambda: self._service.translate(token.task_id, source), operation)
+        options = self._task_options
+        operation = (lambda emit: progressive(token.task_id, source, emit, **options)) if callable(progressive) else None
+        self._spawn(token, lambda: self._service.translate(token.task_id, source, **options), operation)
 
     def _on_translation_preview(self, token: RequestToken, text: str) -> None:
         if self._phase == "translating" and self._token_is_current(token):

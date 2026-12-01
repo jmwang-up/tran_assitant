@@ -1,5 +1,8 @@
 # Windows 英文阅读翻译助手 Implementation Plan
 
+> **0.2.0 执行规格（2026-11-30）**
+> 本版支持手动方向、术语与领域、双语定位、逐步精读和本机朗读。历史、收藏、生词复习及报告的入口位于主窗口。Windows 可启用选文速译；设置提供模型试译、版本及脱敏诊断。本文下方保留首版范围，本轮实现与验收见[桌面阅读与学习执行计划](superpowers/plans/2026-11-30-reading-learning-workspace.md)及[验收记录](acceptance.md)。
+
 > **版本说明（2026-11-29）：** 新增自动中英互译与首尾空白兼容。输入/模型原句统一行尾并清理边界空白，真实内部段落约束继续有效；语法与词汇引用绑定当前英文侧。新增契约见 [中英互译执行计划](superpowers/plans/2026-11-29-bidirectional-translation.md)，覆盖下文首版的英文单向文案与仅统一行尾的规则。
 
 > **版本说明（2026-11-23）：** 下文保留首版执行规格和当时的“先不开发”阶段说明。用户后续已授权并完成多轮开发，实际完成情况以 [acceptance.md](acceptance.md) 与 [iterations.md](iterations.md) 为准。本机账号、翻译记录和智能总结的新增行为及接口见 [本轮执行计划](superpowers/plans/2026-11-23-local-accounts-history-summary.md)；不包含账号云同步。

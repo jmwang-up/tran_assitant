@@ -12,6 +12,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from translation_assistant.languages import TranslationDirection, direction_for
+
 
 @dataclass(frozen=True, slots=True)
 class Sentence:
@@ -34,6 +36,12 @@ class TranslationResult:
     normalized_source: str
     sentences: tuple[Sentence, ...]
     notes: tuple[str, ...]
+    source_language: str | None = None
+
+    @property
+    def direction(self) -> TranslationDirection:
+        """当前任务保存的方向。旧历史没有保存方向，沿用本地检测。"""
+        return direction_for(self.normalized_source, self.source_language)
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,6 +51,9 @@ class GrammarPoint:
     quote: str
     plain_explanation: str
     term: str
+    target_quote: str = ""  # 对应中文中的逐字片段，无法对齐则留空
+    head: str = ""  # 被修饰的英文词组
+    modifier: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -53,6 +64,7 @@ class SentenceAnalysis:
     skeleton: str
     structure_explanation: str
     grammar: tuple[GrammarPoint, ...]
+    reading_guide: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,6 +84,7 @@ class VocabularyEntry:
     meaning: str
     usage: str
     occurrences: tuple[VocabularyOccurrence, ...]
+    ipa: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -100,6 +113,7 @@ class FollowUpContext:
     analysis: SentenceAnalysis
     vocabulary: tuple[VocabularyEntry, ...]
     normalized_source: str
+    source_language: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -124,3 +138,4 @@ class TaskSnapshot:
     analysis: AnalysisResult | None
     error_code: str | None
     error_message: str | None
+    source_language: str | None = None

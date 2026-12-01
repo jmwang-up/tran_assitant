@@ -18,7 +18,7 @@ def _window(qtbot, tmp_path):
 def test_preferences_only_live_in_settings_window(qtbot, tmp_path):
     window, _ = _window(qtbot, tmp_path)
     assert not window.findChildren(QCheckBox)
-    assert not window.findChildren(QComboBox)
+    assert window.findChildren(QComboBox) == [window.direction_combo]
     assert window.settings_button.text() == '设置'
 
 

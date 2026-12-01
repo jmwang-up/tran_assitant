@@ -96,6 +96,8 @@ def _open_settings(qsettings: QSettings, service: AnalysisService, window: MainW
             if _model_configuration_key(settings) != _model_configuration_key(previous):
                 window.prepare_model_change()
                 service.set_client(client)
+            if hasattr(window, "diagnostics"):
+                window.diagnostics.set_model(settings)
             window.set_config_complete(complete)
     finally:
         # Release temporary modal widgets while the Qt application is alive.

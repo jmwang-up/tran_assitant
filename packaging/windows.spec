@@ -9,6 +9,8 @@ a = Analysis(
     pathex=[str(src)],
     datas=[(str(icon), "translation_assistant/ui")],
 )
+# The speech hook collects every engine, including Qt's synthetic test voice.
+a.binaries = [entry for entry in a.binaries if not entry[0].lower().endswith("qtexttospeech_mock.dll")]
 pyz = PYZ(a.pure)
 
 exe = EXE(

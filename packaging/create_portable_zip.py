@@ -37,12 +37,15 @@ def validate_build(app_dir: Path) -> None:
 
     runtime = app_dir / "_internal"
     runtime_names = {path.name.lower() for path in runtime.rglob("*") if path.is_file()}
-    required = {"qwindows.dll", "_sqlite3.pyd", "sqlite3.dll", "_ssl.pyd"}
+    required = {"qwindows.dll", "_sqlite3.pyd", "sqlite3.dll", "_ssl.pyd",
+                "qttexttospeech.pyd", "qt6texttospeech.dll"}
     missing = required - runtime_names
     if missing:
         raise ValueError(f"Missing packaged runtime files: {', '.join(sorted(missing))}")
     if not any(name.startswith("libssl-") and name.endswith(".dll") for name in runtime_names):
         raise ValueError("Missing packaged OpenSSL library")
+    if not runtime_names.intersection({"qtexttospeech_sapi.dll", "qtexttospeech_winrt.dll"}):
+        raise ValueError("Missing Windows text-to-speech engine")
 
 
 def create_archive(app_dir: Path, output_dir: Path) -> tuple[Path, Path]:

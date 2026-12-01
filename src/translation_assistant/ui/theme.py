@@ -15,13 +15,18 @@ def stylesheet(font_px: int, font_family: str = "") -> str:
     QLabel#brand-mark {{ background: #2563eb; color: white; border-radius: 10px; font-size: 22px; font-weight: 600; }}
     QLabel#source-title {{ font-weight: 600; }}
     QLabel#section-title {{ font-weight: 600; color: #334155; }}
+    QLabel#reading-stage-title {{ color: #526780; }}
+    QLabel[readingRole="core"] {{ color: #193f72; background: #edf4fe; border-radius: 6px; padding: 8px; }}
+    QLabel[readingRole="link"] {{ color: #205c99; }}
+    QLabel[readingRole="relationship"] {{ color: #254963; background: #f1f6f8; border-radius: 5px; padding: 6px; }}
     QLabel#notes-label, QLabel#placeholder-label, QLabel#grammar-state-label {{ color: #64748b; }}
-    QLabel#translation-label, QPlainTextEdit#source-input {{ font-size: {font_px + 3}px; }}
+    QTextEdit#translation-label, QPlainTextEdit#source-input {{ font-size: {font_px + 3}px; }}
     QLabel#status-label {{ color: #526780; }}
     QLabel#config-hint, QLabel#sample-badge {{ background: #fff4e5; color: #92520f; border-radius: 6px; padding: 8px 12px; }}
     QFrame#source-panel, QFrame#result-panel {{ background: white; border: 1px solid #dfe5ee; border-radius: 12px; }}
     QPlainTextEdit, QTextEdit, QLineEdit {{ background: white; border: 1px solid #dbe3ed; border-radius: 7px; padding: 10px; selection-background-color: #dbeafe; selection-color: #1e3a8a; }}
     QPlainTextEdit#source-input {{ border: none; padding: 4px; }}
+    QTextEdit#translation-label {{ background: transparent; border: none; padding: 0; }}
     QPlainTextEdit:focus, QTextEdit:focus, QLineEdit:focus {{ border-color: #6b9df7; }}
     QPushButton, QToolButton {{ background: white; border: 1px solid #dce3ed; border-radius: 7px; padding: 7px 12px; }}
     QPushButton:hover, QToolButton:hover {{ background: #eff5ff; border-color: #b7cfff; }}

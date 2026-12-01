@@ -1,24 +1,24 @@
-"""User-controlled translation history and saved AI reports inside Settings."""
+"""Account-local translation history, reports, favorites and review."""
 from __future__ import annotations
 
 from datetime import date
 
-from PySide6.QtCore import QDate, Qt
+from PySide6.QtCore import QDate, QTimer, Qt
 from PySide6.QtWidgets import (
-    QAbstractItemView, QApplication, QComboBox, QDateEdit, QDialog, QHBoxLayout, QLabel,
+    QAbstractItemView, QApplication, QCheckBox, QComboBox, QDateEdit, QDialog, QHBoxLayout, QLabel, QLineEdit,
     QListWidget, QListWidgetItem, QMessageBox, QPlainTextEdit, QPushButton,
     QSplitter, QTabWidget, QVBoxLayout, QWidget,
 )
 
 from translation_assistant.history_store import StorageError
-from translation_assistant.languages import direction_for
 from translation_assistant.ui.summary_dialog import SummaryRangeDialog, SummaryReportDialog
+from translation_assistant.ui.learning_page import LearningPage
 from translation_assistant.validation import render_translation
 
 
 def _entry_text(entry) -> str:
     translation = entry.translation
-    direction = direction_for(translation.normalized_source)
+    direction = translation.direction
     parts = [entry.created_at.strftime("%Y-%m-%d %H:%M:%S"), direction.label,
              direction.source_label, translation.original_source,
              direction.translation_label, render_translation(translation)]
@@ -30,10 +30,14 @@ def _entry_text(entry) -> str:
             english = next((direction.english_text(s.source, s.translation)
                             for s in translation.sentences if s.id == item.sentence_id), "")
             parts.extend([english, item.skeleton, item.structure_explanation])
+            if item.reading_guide:
+                parts.append(item.reading_guide)
             parts.extend(f"{g.quote}：{g.plain_explanation}（{g.term}）" for g in item.grammar)
         if entry.analysis.vocabulary:
             parts.append("关键词汇")
-            parts.extend(f"{v.lemma}（{v.part_of_speech}）：{v.meaning}\n{v.usage}" for v in entry.analysis.vocabulary)
+            for word in entry.analysis.vocabulary:
+                pronunciation = f" {word.ipa}" if word.ipa else ""
+                parts.append(f"{word.lemma}{pronunciation}（{word.part_of_speech}）：{word.meaning}\n{word.usage}")
     return "\n\n".join(parts)
 
 
@@ -50,7 +54,7 @@ class HistoryPage(QWidget):
         layout.setContentsMargins(4, 0, 0, 0)
         layout.setSpacing(10)
         toolbar = QHBoxLayout()
-        title = QLabel("历史记录")
+        title = QLabel("历史与学习")
         title.setObjectName("section-title")
         toolbar.addWidget(title)
         toolbar.addStretch(1)
@@ -82,13 +86,36 @@ class HistoryPage(QWidget):
         self.entries_list.setObjectName("history-entries")
         self.reports_list, self.report_detail, reports = self._list_detail()
         self.reports_list.setObjectName("history-reports")
-        self.tabs.addTab(records, "翻译记录")
+        records_tab = QWidget()
+        records_layout = QVBoxLayout(records_tab)
+        search_row = QHBoxLayout()
+        self.search_edit = QLineEdit()
+        self.search_edit.setPlaceholderText("在当前日期范围搜索原文、译文或关键词")
+        self.search_edit.setClearButtonEnabled(True)
+        search_row.addWidget(self.search_edit, 1)
+        self.favorites_only = QCheckBox("只看收藏")
+        search_row.addWidget(self.favorites_only)
+        records_layout.addLayout(search_row)
+        records_layout.addWidget(records, 1)
+        sentence_row = QHBoxLayout()
+        self.sentence_combo = QComboBox()
+        self.sentence_combo.setAccessibleName("选择要收藏的句子")
+        self.sentence_combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.sentence_combo.setMinimumContentsLength(7)
+        sentence_row.addWidget(self.sentence_combo, 1)
+        self.favorite_button = QPushButton("收藏句子")
+        self.favorite_button.clicked.connect(self._toggle_favorite)
+        sentence_row.addWidget(self.favorite_button)
+        records_layout.addLayout(sentence_row)
+        self.tabs.addTab(records_tab, "翻译记录")
         self.tabs.addTab(reports, "总结报告")
+        self.learning_page = LearningPage(store)
+        self.tabs.addTab(self.learning_page, "生词本与复习")
         layout.addWidget(self.tabs, 1)
         self.entries_list.itemSelectionChanged.connect(self._show_entry)
         self.reports_list.itemSelectionChanged.connect(self._show_report)
         self.reports_list.itemDoubleClicked.connect(self._open_report)
-        self.tabs.currentChanged.connect(self._update_buttons)
+        self.tabs.currentChanged.connect(self.refresh)
         actions = QHBoxLayout()
         self.delete_selected_button = QPushButton("删除所选")
         self.delete_selected_button.clicked.connect(lambda: self._delete(False))
@@ -105,9 +132,6 @@ class HistoryPage(QWidget):
         actions.addStretch(1)
         actions.addWidget(self.summary_button)
         layout.addLayout(actions)
-        hint = QLabel("记录与报告一直保留，由你决定何时删除。删除和生成报告立即生效，不受设置的“取消”影响。")
-        hint.setWordWrap(True)
-        layout.addWidget(hint)
         self.status_label = QLabel()
         self.status_label.setTextFormat(Qt.PlainText)
         self.status_label.setWordWrap(True)
@@ -115,6 +139,12 @@ class HistoryPage(QWidget):
         self.filter_combo.currentIndexChanged.connect(self.refresh)
         self.start_date.dateChanged.connect(self.refresh)
         self.end_date.dateChanged.connect(self.refresh)
+        self.search_timer = QTimer(self, singleShot=True, interval=180)
+        self.search_timer.timeout.connect(self.refresh)
+        self.search_edit.textChanged.connect(lambda: self.search_timer.start())
+        self.search_edit.returnPressed.connect(self.refresh)
+        self.favorites_only.toggled.connect(self.refresh)
+        self.sentence_combo.currentIndexChanged.connect(self._update_buttons)
         self.refresh()
 
     def _list_detail(self):
@@ -149,16 +179,30 @@ class HistoryPage(QWidget):
         return today, today
 
     def refresh(self, *_args) -> None:
-        self.range_widget.setVisible(self.filter_combo.currentText() == "自选范围")
+        if self._closed:
+            return
+        self.search_timer.stop()
+        records_tab = self.tabs.currentIndex() == 0
+        self.filter_combo.setVisible(records_tab)
+        self.range_widget.setVisible(records_tab and self.filter_combo.currentText() == "自选范围")
+        self.count_label.setVisible(self.tabs.currentIndex() != 2)
+        if self.tabs.currentWidget() is self.learning_page:
+            self.learning_page.refresh()
+            self.status_label.clear()
+            self._update_buttons()
+            return
         if self._store is None:
             self.status_label.setText("登录本机账号后，可以在这里查看翻译记录。")
             self._update_buttons()
             return
         try:
-            start, end = self.selected_range()
-            if start is not None and end is not None and start > end:
-                raise ValueError("开始日期不能晚于结束日期。")
-            entries = self._store.list_entries(start, end)
+            entries = ()
+            if records_tab:
+                start, end = self.selected_range()
+                if start is not None and end is not None and start > end:
+                    raise ValueError("开始日期不能晚于结束日期。")
+                entries = self._store.list_entries(start, end, query=self.search_edit.text(),
+                                                  favorites_only=self.favorites_only.isChecked())
             reports = self._store.list_reports()
         except (StorageError, ValueError) as exc:
             # Invalid ranges must not leave a stale deletable selection visible.
@@ -171,29 +215,44 @@ class HistoryPage(QWidget):
             self.status_label.setText(str(exc))
             self._update_buttons()
             return
+        selected_entry_ids = {item.data(Qt.UserRole) for item in self.entries_list.selectedItems()}
+        selected_sentence = self.sentence_combo.currentData()
         self._entries = {entry.id: entry for entry in entries}
         self._reports = {report.id: report for report in reports}
         self.entries_list.clear()
         for entry in entries:
             preview = " ".join(entry.translation.original_source.split())
-            item = QListWidgetItem(f"{entry.created_at:%m-%d %H:%M}  {preview[:90]}")
+            star = "★ " if entry.favorite_ids else ""
+            item = QListWidgetItem(f"{star}{entry.created_at:%m-%d %H:%M}  {preview[:90]}")
             item.setData(Qt.UserRole, entry.id)
             self.entries_list.addItem(item)
+            if entry.id in selected_entry_ids:
+                item.setSelected(True)
         self.reports_list.clear()
         for report in reports:
             item = QListWidgetItem(f"{report.start} 至 {report.end} · {len(report.entry_ids)} 条\n生成于 {report.created_at:%m-%d %H:%M}")
             item.setData(Qt.UserRole, report.id)
             self.reports_list.addItem(item)
-        self.entry_detail.clear()
+        self._show_entry()
+        previous_index = self.sentence_combo.findData(selected_sentence)
+        if previous_index >= 0:
+            self.sentence_combo.setCurrentIndex(previous_index)
         self.report_detail.clear()
-        self.count_label.setText(f"当前范围 {len(entries)} 条翻译 · 已保存 {len(reports)} 份总结报告")
-        self.status_label.setText("" if entries else "该范围还没有翻译记录，可以切换日期查看。")
+        self.count_label.setText(f"当前条件下有 {len(entries)} 条翻译" if records_tab else f"已保存 {len(reports)} 份总结报告")
+        self.status_label.setText("没有匹配的记录，可以调整日期或搜索条件。" if records_tab and not entries else "")
         self._update_buttons()
 
     def _show_entry(self) -> None:
         selected = self.entries_list.selectedItems()
         entry = self._entries.get(selected[0].data(Qt.UserRole)) if selected else None
         self.entry_detail.setPlainText(_entry_text(entry) if entry else "")
+        self.sentence_combo.clear()
+        if entry and len(selected) == 1:
+            direction = entry.translation.direction
+            for sentence in entry.translation.sentences:
+                english = direction.english_text(sentence.source, sentence.translation)
+                prefix = "★ " if sentence.id in entry.favorite_ids else ""
+                self.sentence_combo.addItem(prefix + english, sentence.id)
         self._update_buttons()
 
     def _show_report(self) -> None:
@@ -206,14 +265,38 @@ class HistoryPage(QWidget):
 
     def _update_buttons(self, *_args) -> None:
         reports = self.tabs.currentIndex() == 1
+        learning = self.tabs.currentWidget() is self.learning_page
+        for button in (self.delete_selected_button, self.delete_range_button, self.copy_button, self.summary_button):
+            button.setVisible(not learning)
+        selected = self.entries_list.selectedItems()
+        entry = self._entries.get(selected[0].data(Qt.UserRole)) if len(selected) == 1 else None
+        sentence_id = self.sentence_combo.currentData()
+        self.sentence_combo.setEnabled(entry is not None)
+        self.favorite_button.setEnabled(bool(entry and sentence_id))
+        self.favorite_button.setText("取消收藏" if entry and sentence_id in entry.favorite_ids else "收藏句子")
         current = self.reports_list if reports else self.entries_list
         self.delete_selected_button.setEnabled(bool(current.selectedItems()))
         self.delete_range_button.setEnabled(current.count() > 0)
-        self.delete_range_button.setText("删除全部报告" if reports else "删除当前范围")
+        self.delete_range_button.setText("删除全部报告" if reports else "删除筛选结果")
         self.copy_button.setEnabled(bool(current.selectedItems()))
         self.summary_button.setEnabled(self._store is not None and self._client_factory is not None)
 
+    def _toggle_favorite(self) -> None:
+        selected = self.entries_list.selectedItems()
+        if len(selected) != 1 or self._closed:
+            return
+        entry = self._entries[selected[0].data(Qt.UserRole)]
+        sentence_id = self.sentence_combo.currentData()
+        try:
+            self._store.set_sentence_favorite(entry.id, sentence_id, sentence_id not in entry.favorite_ids)
+        except StorageError as exc:
+            self.status_label.setText(str(exc))
+            return
+        self.refresh()
+
     def _delete(self, all_visible: bool) -> None:
+        if self.search_timer.isActive():
+            self.refresh()
         reports = self.tabs.currentIndex() == 1
         current = self.reports_list if reports else self.entries_list
         selected = [current.item(i) for i in range(current.count())] if all_visible else current.selectedItems()
@@ -222,7 +305,7 @@ class HistoryPage(QWidget):
             return
         noun = "总结报告" if reports else "翻译记录"
         message = f"确定删除这 {len(ids)} 条{noun}吗？删除后无法撤销。"
-        message += "\n原始翻译记录会保留。" if reports else "\n已经生成的总结报告会保留，可在“总结报告”中另行删除。"
+        message += "\n原始翻译记录会保留。" if reports else "\n该记录中的收藏句子也将移除。已加入生词本的词汇及已生成的报告会保留。"
         if QMessageBox.question(self, "确认删除", message, QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes or self._closed:
             return
         try:
@@ -280,6 +363,8 @@ class HistoryPage(QWidget):
 
     def shutdown(self) -> None:
         self._closed = True
+        self.learning_page.shutdown()
+        self.search_timer.stop()
         for dialog in self.findChildren(QDialog):
             if dialog.isVisible():
                 dialog.reject()

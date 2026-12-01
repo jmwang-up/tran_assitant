@@ -65,7 +65,7 @@ def test_saved_reports_can_be_reopened_and_deleted_independently(qtbot, tmp_path
     assert len(store.list_entries()) == 2
 
 
-def test_history_is_a_settings_category_alongside_appearance(qtbot, tmp_path):
+def test_settings_shows_configuration_after_history_moves_to_main_workspace(qtbot, tmp_path):
     from PySide6.QtCore import QSettings
     from translation_assistant.ui.settings_dialog import SettingsDialog
     page, store = _page(qtbot, tmp_path)
@@ -73,10 +73,10 @@ def test_history_is_a_settings_category_alongside_appearance(qtbot, tmp_path):
     dialog = SettingsDialog(qs, history_store=store, user_name='本机用户')
     qtbot.addWidget(dialog)
     names = [dialog.navigation.item(i).text() for i in range(dialog.navigation.count())]
-    assert '历史记录' in names and '外观' in names and '账号' in names
-    dialog.navigation.setCurrentRow(names.index('历史记录'))
-    assert dialog.pages.currentWidget() is dialog.history_page
-    assert dialog.history_page.entries_list.count() == 1
+    assert '历史记录' not in names
+    assert {'外观', '账号', '术语与领域', '快捷键与诊断'} <= set(names)
+    dialog.navigation.setCurrentRow(names.index('术语与领域'))
+    assert dialog.pages.currentWidget() is dialog.terminology_editor
 
 
 def test_shutdown_closes_summary_confirmation_and_saved_report(qtbot, tmp_path):

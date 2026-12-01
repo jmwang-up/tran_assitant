@@ -6,11 +6,15 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 
 from translation_assistant.accounts import AccountError
 from translation_assistant.analysis_service import AnalysisService
+from translation_assistant.diagnostics import SessionDiagnostics
 from translation_assistant.errors import ConfigurationError
 from translation_assistant.history_store import HistoryStore, StorageError
 from translation_assistant.login_state import LoginStateError, LoginStateStore
 from translation_assistant.settings import Settings
 from translation_assistant.ui.login_dialog import LoginDialog
+from translation_assistant.ui.history_page import HistoryPage
+from translation_assistant.ui.quick_translation import QuickTranslationDialog
+from translation_assistant.ui.windows_selection import WindowsSelection
 from translation_assistant.ui.main_window import MainWindow
 from translation_assistant.ui.task_runner import TaskCoordinator
 
@@ -60,11 +64,49 @@ class UserSession(QObject):
         self.recorder = HistoryRecorder(self.coordinator, self.store, self)
         self.window = MainWindow(qsettings=self.qsettings)
         self.window.setWindowTitle(f"英文阅读翻译助手 · {user.username}")
+        self.window.diagnostics = SessionDiagnostics()
+        self.window.diagnostics.set_model(self._settings())
+        self.coordinator.snapshot_changed.connect(self.window.diagnostics.observe)
+        self.window.attach_library(HistoryPage(self.store, summary_client_factory=self.summary_client))
+        self.window.result_view.word_save_requested.connect(self._save_word)
+        self.quick_coordinator = TaskCoordinator(self.service, self)
+        self.quick_coordinator.snapshot_changed.connect(self.window.diagnostics.observe_quick)
+        self.quick = QuickTranslationDialog(self.quick_coordinator, self.qsettings, self.window)
+        self.quick_recorder = HistoryRecorder(self.quick_coordinator, self.store, self)
+        self.quick_recorder.failed.connect(self.window.show_history_error)
+        self.window.model_changing.connect(self.quick.reject)
+        self.selection = WindowsSelection(self)
+        self.selection.shortcut_changed.connect(self.window.show_selection_shortcut)
+        self.selection.selected.connect(self.quick.show_selection)
+        self.selection.failed.connect(self._shortcut_error)
         self.window.attach_coordinator(self.coordinator)
         self.window.set_config_complete(complete)
         self.window.settings_requested.connect(self.open_settings)
+        self.window.closed.connect(self._close_tools)
         self.window.closed.connect(self.closed)
         self.recorder.failed.connect(self.window.show_history_error)
+        self.recorder.changed.connect(self._refresh_open_library)
+        self.quick_recorder.changed.connect(self._refresh_open_library)
+        self.selection.set_enabled(self.qsettings.value("global_hotkey", False, type=bool))
+
+    def _shortcut_error(self, message) -> None:
+        if self.selection.enabled:
+            self.quick.show_selection("", message)
+        else:
+            self.window.show_history_error(message)
+
+    def _refresh_open_library(self) -> None:
+        if self.window.library_button.isChecked():
+            self.window.library.refresh()
+
+    def _save_word(self, entry, english, chinese) -> None:
+        try:
+            added = self.store.save_word(entry, english, chinese)
+        except StorageError as exc:
+            message = f"无法加入生词本：{exc}"
+        else:
+            message = f"已收入生词本：{entry.lemma}" if added else f"这条例句已在生词本中：{entry.lemma}"
+        self.window.result_view.show_word_feedback(message)
 
     def _settings(self):
         try:
@@ -87,11 +129,18 @@ class UserSession(QObject):
             summary_client_factory=self.summary_client, user_name=self.user.username,
         ):
             self.logout_requested.emit()
+        else:
+            self.selection.set_enabled(self.qsettings.value("global_hotkey", False, type=bool))
+
+    def _close_tools(self) -> None:
+        self.selection.shutdown()
+        self.quick_coordinator.shutdown()
 
     def shutdown(self) -> None:
         if self._closed:
             return
         self._closed = True
+        self._close_tools()
         self.coordinator.shutdown()
         self.window.close()
         self.window.deleteLater()

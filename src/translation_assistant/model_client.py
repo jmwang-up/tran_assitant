@@ -20,6 +20,7 @@ from translation_assistant.prompts import (
     TRANSLATION_SYSTEM_PROMPT,
     ZH_TO_EN_TRANSLATION_SYSTEM_PROMPT,
 )
+from translation_assistant.reading_sample import sample_analysis, sample_translation
 from translation_assistant.validation import normalize_source
 
 
@@ -296,8 +297,7 @@ class SampleClient:
             if not segments:
                 segments = [normalized] if normalized else [""]
             sentences = [
-                {"source": segment, "translation": "Sample translation for demonstration."
-                 if system_prompt == ZH_TO_EN_TRANSLATION_SYSTEM_PROMPT else f"（示例译文）{segment}"}
+                {"source": segment, "translation": sample_translation(segment, system_prompt == ZH_TO_EN_TRANSLATION_SYSTEM_PROMPT)}
                 for segment in segments
             ]
             return json.dumps(
@@ -305,22 +305,7 @@ class SampleClient:
                 ensure_ascii=False,
             )
         if system_prompt == ANALYSIS_SYSTEM_PROMPT:
-            ids = [str(item["id"]) for item in payload["sentences"]]
-            return json.dumps(
-                {
-                    "sentences": [
-                        {
-                            "sentence_id": sid,
-                            "skeleton": "（示例主干）",
-                            "structure_explanation": "示例结构说明。",
-                            "grammar": [],
-                        }
-                        for sid in ids
-                    ],
-                    "vocabulary": [],
-                },
-                ensure_ascii=False,
-            )
+            return json.dumps(sample_analysis(payload["sentences"]), ensure_ascii=False)
         return "（示例回答）这是示例模式下的追问回答。"
 
     @staticmethod

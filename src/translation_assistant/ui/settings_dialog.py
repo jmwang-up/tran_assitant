@@ -3,26 +3,30 @@
 from __future__ import annotations
 
 import math
+import sys
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from threading import Thread
+from time import monotonic
 
-from PySide6.QtCore import QObject, QSettings, Qt, Signal, Slot
+from PySide6.QtCore import QIODevice, QObject, QSaveFile, QSettings, Qt, Signal, Slot
 from PySide6.QtGui import QCloseEvent, QFont
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QDialog, QFontComboBox, QHBoxLayout, QListWidget,
+    QCheckBox, QComboBox, QDialog, QFileDialog, QFontComboBox, QHBoxLayout, QListWidget,
     QListWidgetItem, QMessageBox, QPushButton, QSplitter, QStackedWidget,
     QVBoxLayout, QWidget,
 )
 
 from translation_assistant.errors import ConfigurationError
+from translation_assistant.diagnostics import SessionDiagnostics, TRIAL_SOURCE, run_sample_translation, trial_error
 from translation_assistant.model_discovery import discover_models, normalize_base_url
 from translation_assistant.model_registry import ModelRegistry, ModelService
 from translation_assistant.preferences import FONT_SIZES, Preferences
-from translation_assistant.settings import DEFAULT_TIMEOUT
+from translation_assistant.settings import DEFAULT_TIMEOUT, Settings
+from translation_assistant.terminology import Terminology
 from translation_assistant.ui.model_service_editor import ModelServiceEditor
-from translation_assistant.ui.history_page import HistoryPage
+from translation_assistant.ui.terminology_editor import TerminologyEditor
 from translation_assistant.ui.settings_sections import (
     CollapsibleSection, form_layout, scroll_page, text_label,
 )
@@ -46,6 +50,23 @@ class _ServiceDraft:
 
 class _DiscoverySignals(QObject):
     finished = Signal(int, str, object, object, object)
+
+
+class _TrialWorker(QObject):
+    finished = Signal(int, str, str, int)
+
+    def __init__(self, generation: int, settings: Settings, run_trial) -> None:
+        super().__init__()
+        self.generation, self.settings, self._run_trial = generation, settings, run_trial
+
+    def run(self) -> None:
+        start = monotonic()
+        try:
+            message = self._run_trial(self.settings).replace(self.settings.api_key, "[已隐藏]")
+            code = "ok"
+        except Exception as exc:
+            code, message = trial_error(exc)
+        self.finished.emit(self.generation, code, message, round((monotonic() - start) * 1000))
 
 
 class _DiscoveryWorker:
@@ -79,11 +100,15 @@ class SettingsDialog(QDialog):
 
     def __init__(self, qsettings: QSettings, parent: QWidget | None = None, *,
                  discoverer: Discoverer | None = None, history_store=None,
-                 summary_client_factory=None, user_name: str | None = None) -> None:
+                 summary_client_factory=None, user_name: str | None = None,
+                 trial_runner: Callable[[Settings], str] = run_sample_translation) -> None:
         super().__init__(parent)
         self._qsettings = qsettings
-        self._history_store = history_store
-        self._summary_client_factory = summary_client_factory
+        self.diagnostics = getattr(parent, "diagnostics", None) or SessionDiagnostics()
+        self._trial_runner = trial_runner
+        self._trial_generation = 0
+        self._trial_identity = None
+        self._trial_workers: dict[int, _TrialWorker] = {}
         self._user_name = user_name
         self._discoverer = discoverer if discoverer is not None else discover_models
         self._generation = 0
@@ -117,30 +142,33 @@ class SettingsDialog(QDialog):
         self.navigation.setObjectName("settings-navigation")
         self.navigation.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.navigation.addItems(["模型服务", "外观", "语法讲解"])
-        self.navigation.addItem("历史记录")
+        self.navigation.addItem("术语与领域")
         if self._user_name is not None:
             self.navigation.addItem("账号")
+        self.navigation.addItem("快捷键与诊断")
         self.navigation.setMinimumWidth(110)
         self.pages = QStackedWidget()
         self.pages.setObjectName("settings-pages")
         self.pages.addWidget(self._build_services_page())
         self.pages.addWidget(self._build_appearance_page())
         self.pages.addWidget(self._build_grammar_page())
-        self.history_page = HistoryPage(self._history_store, summary_client_factory=self._summary_client_factory)
-        self.pages.addWidget(self.history_page)
+        self.terminology_editor = TerminologyEditor(Terminology.load(self._qsettings))
+        self.pages.addWidget(self.terminology_editor)
         if self._user_name is not None:
             self.pages.addWidget(self._build_account_page())
+        self.diagnostics_page = self._build_diagnostics_page()
+        self.pages.addWidget(self.diagnostics_page)
         columns.addWidget(self.navigation)
         columns.addWidget(self.pages)
         columns.setStretchFactor(0, 0)
         columns.setStretchFactor(1, 1)
         columns.setSizes([140, 810])
         self.navigation.currentRowChanged.connect(self.pages.setCurrentIndex)
-        self.navigation.currentRowChanged.connect(lambda row: self.history_page.refresh() if row == 3 else None)
+        self.pages.currentChanged.connect(self._refresh_diagnostics)
         self.navigation.setCurrentRow(0)
         layout.addWidget(columns, 1)
         footer = QHBoxLayout()
-        footer.addWidget(text_label("配置保存后应用；历史操作单独确认。", "settings-save-hint"), 1)
+        footer.addWidget(text_label("设置将在保存后生效。", "settings-save-hint"), 1)
         self.cancel_button = QPushButton("取消")
         self.cancel_button.setObjectName("cancel-button")
         self.cancel_button.clicked.connect(self.reject)
@@ -200,6 +228,7 @@ class SettingsDialog(QDialog):
             "service_name_edit", "base_url_edit", "api_key_edit", "timeout_edit",
             "detect_button", "model_combo", "status_label", "registered_models_list",
             "add_model_button", "use_model_button", "remove_model_button",
+            "trial_button", "trial_label",
             "connection_section", "models_section", "advanced_section",
         ):
             setattr(self, name, getattr(self.editor, name))
@@ -248,11 +277,82 @@ class SettingsDialog(QDialog):
         self.api_key_edit.textChanged.connect(self._on_connection_changed)
         self.timeout_edit.textChanged.connect(self._on_timeout_changed)
         self.detect_button.clicked.connect(self._on_detect)
+        self.trial_button.clicked.connect(self._on_trial)
         self.model_combo.currentIndexChanged.connect(self._on_candidate_changed)
         self.add_model_button.clicked.connect(self._on_add_model)
         self.registered_models_list.currentItemChanged.connect(self._on_registered_selected)
         self.use_model_button.clicked.connect(self._on_use_model)
         self.remove_model_button.clicked.connect(self._on_remove_model)
+
+    def _build_diagnostics_page(self) -> QWidget:
+        page, _, layout = scroll_page("diagnostics-scroll")
+        shortcuts = CollapsibleSection("Windows 取词快捷键", "shortcut-settings")
+        self.hotkey_checkbox = QCheckBox("启用全局选文快捷键")
+        self.hotkey_checkbox.setEnabled(sys.platform == "win32")
+        self.hotkey_checkbox.setChecked(self._qsettings.value("global_hotkey", False, bool))
+        shortcuts.content_layout.addWidget(self.hotkey_checkbox)
+        shortcuts.content_layout.addWidget(text_label(
+            "首选 Ctrl+Alt+T。若已被占用，依次尝试 Ctrl+Alt+F8、Ctrl+Alt+F9。"
+            "主窗口底部会显示实际启用的组合键。选中文字后按它即可速译。"))
+        layout.addWidget(shortcuts)
+        section = CollapsibleSection("版本与诊断", "diagnostics-settings")
+        self.diagnostics_label = text_label(self.diagnostics.report())
+        section.content_layout.addWidget(self.diagnostics_label)
+        section.content_layout.addWidget(text_label(
+            "模型代号可在模型服务页核对，每次登录重新生成。导出文件中的字段与上方一致。"
+        ))
+        self.export_button = QPushButton("导出诊断信息…")
+        self.export_button.clicked.connect(self._export_diagnostics)
+        section.content_layout.addWidget(self.export_button)
+        layout.addWidget(section)
+        layout.addStretch(1)
+        return page
+
+    def _refresh_diagnostics(self) -> None:
+        self.diagnostics_label.setText(self.diagnostics.report())
+
+    def _export_diagnostics(self) -> None:
+        path, _ = QFileDialog.getSaveFileName(self, "导出诊断信息", "translation-diagnostics.txt", "文本文件 (*.txt)")
+        if not path:
+            return
+        self._refresh_diagnostics()
+        data = self.diagnostics_label.text().encode("utf-8")
+        output = QSaveFile(path)
+        if not output.open(QIODevice.WriteOnly) or output.write(data) != len(data) or not output.commit():
+            QMessageBox.warning(self, "导出失败", "无法保存诊断文件，请选择可写位置后重试。")
+
+    def _on_trial(self) -> None:
+        draft = self._draft()
+        if (self._closed or draft is None or not draft.candidate
+                or self._trial_generation in self._trial_workers):
+            return
+        try:
+            service = self._service_from_draft(draft, require_connection=True)
+            if draft.candidate not in service.models:
+                service = replace(service, models=(*service.models, draft.candidate))
+            config = ModelRegistry((service,), service.id, draft.candidate).current_settings()
+        except ConfigurationError:
+            self.trial_label.setText("无法试译，请检查模型、地址、Token 和超时设置。")
+            return
+        self._trial_generation += 1
+        worker = _TrialWorker(self._trial_generation, config, self._trial_runner)
+        worker.finished.connect(self._on_trial_finished)
+        self._trial_workers[self._trial_generation] = worker
+        self.trial_label.setText(f"正在试译样句 “{TRIAL_SOURCE}”…")
+        self._update_model_buttons()
+        Thread(target=worker.run, name="model-sample-translation", daemon=True).start()
+
+    @Slot(int, str, str, int)
+    def _on_trial_finished(self, generation: int, code: str, message: str, elapsed_ms: int) -> None:
+        worker = self._trial_workers.pop(generation, None)
+        if self._closed or worker is None or generation != self._trial_generation:
+            return
+        self.diagnostics.record_trial(worker.settings, code, elapsed_ms)
+        model_code = self.diagnostics.model_code(worker.settings)
+        state = "试译成功" if code == "ok" else "试译失败"
+        self.trial_label.setText(f"{state} · {elapsed_ms} ms · 模型代号 {model_code}\n{message}")
+        self._update_model_buttons()
+        self._refresh_diagnostics()
 
     def _build_account_page(self) -> QWidget:
         scroll, _, layout = scroll_page("account-scroll")
@@ -291,6 +391,8 @@ class SettingsDialog(QDialog):
             self._populate_services(None)
             return
         self._active_service_id, self._active_model = registry.active_service_id, registry.active_model
+        self.diagnostics.set_model(registry.current_settings())
+        self._refresh_diagnostics()
         for service in registry.services:
             draft = _ServiceDraft(
                 service.id, service.name, service.base_url, service.api_key, str(service.timeout),
@@ -387,6 +489,7 @@ class SettingsDialog(QDialog):
     def _on_timeout_changed(self) -> None:
         if not self._loading_editor and (draft := self._draft()) is not None:
             draft.timeout_text = self.timeout_edit.text()
+            self._update_model_buttons()
 
     def _connection(self) -> tuple[str, str]:
         return self.base_url_edit.text(), self.api_key_edit.text()
@@ -528,6 +631,21 @@ class SettingsDialog(QDialog):
         selected = self._selected_model()
         self.remove_model_button.setEnabled(bool(draft and selected))
         chosen = draft.candidate if draft else ""
+        identity = (draft.id, chosen, draft.base_url, draft.api_key, draft.timeout_text) if draft and chosen else None
+        if identity != self._trial_identity:
+            self._trial_identity = identity
+            self._trial_generation += 1
+            if identity:
+                try:
+                    url = normalize_base_url(draft.base_url)
+                except ConfigurationError:
+                    url = ""
+                model_code = self.diagnostics.model_code(Settings(url, chosen, ""))
+                self.trial_label.setText(f"固定样句 “{TRIAL_SOURCE}” · 模型代号 {model_code}")
+            else:
+                self.trial_label.clear()
+        self.trial_button.setEnabled(bool(identity and self._trial_generation not in self._trial_workers
+                                         and not self._detection_busy))
         already_active = draft and draft.id == self._active_service_id and chosen == self._active_model
         self.use_model_button.setText("当前正在使用" if already_active else "设为当前使用")
         self.use_model_button.setEnabled(bool(
@@ -607,6 +725,7 @@ class SettingsDialog(QDialog):
             ) for service_id in self._service_order)
             registry = ModelRegistry(services, self._active_service_id, self._active_model)
             registry.validate()
+            terminology = self.terminology_editor.value()
         except ConfigurationError as exc:
             QMessageBox.warning(self, "设置无效", str(exc))
             return
@@ -617,9 +736,11 @@ class SettingsDialog(QDialog):
         writer = QSettings(self._qsettings.fileName(), self._qsettings.format())
         writer.setFallbacksEnabled(False)
         keys = ("model_registry", "base_url", "model", "api_key", "timeout",
-                "font_family", "font_size", "grammar_enabled")
+                "font_family", "font_size", "grammar_enabled", "translation_terminology", "global_hotkey")
         original = {key: writer.value(key) for key in keys if writer.contains(key)}
         preferences.save(writer)
+        terminology.save(writer)
+        writer.setValue("global_hotkey", self.hotkey_checkbox.isChecked())
         registry.save(writer)  # Syncs the registry and pending preference changes together.
         if writer.status() != QSettings.Status.NoError:
             for key in keys:
@@ -633,19 +754,16 @@ class SettingsDialog(QDialog):
         self.accept()
 
     def accept(self) -> None:
-        self.history_page.shutdown()
         self._closed = True
         self._generation += 1
         super().accept()
 
     def reject(self) -> None:
-        self.history_page.shutdown()
         self._closed = True
         self._generation += 1
         super().reject()
 
     def closeEvent(self, event: QCloseEvent) -> None:
-        self.history_page.shutdown()
         self._closed = True
         self._generation += 1
         super().closeEvent(event)

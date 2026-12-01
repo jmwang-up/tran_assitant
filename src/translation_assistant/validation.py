@@ -9,6 +9,8 @@
 
 from __future__ import annotations
 
+import re
+
 from translation_assistant.domain import (
     AnalysisResult,
     GrammarPoint,
@@ -19,7 +21,6 @@ from translation_assistant.domain import (
     VocabularyOccurrence,
 )
 from translation_assistant.errors import InvalidModelResponse
-from translation_assistant.languages import direction_for
 
 
 def normalize_source(source: str) -> str:
@@ -90,8 +91,23 @@ def _require_str_list(value: object, field: str) -> list[str]:
     return value
 
 
+def _optional_text(value: object) -> str:
+    return value.strip() if isinstance(value, str) else ""
+
+
+def _reading_guide(value: object, english: str) -> str:
+    guide = _optional_text(value)
+    if not guide:
+        return ""
+    # The model may mark stress and phrase boundaries, but may not replace words.
+    words = r"\w+(?:['’]\w+)*"
+    if re.findall(words, guide.casefold()) == re.findall(words, english.casefold()):
+        return guide
+    return ""
+
+
 def parse_translation(
-    task_id: str, source: str, payload: dict[str, object]
+    task_id: str, source: str, payload: dict[str, object], *, source_language: str | None = None
 ) -> TranslationResult:
     """校验翻译阶段回复并转换成 ``TranslationResult``。
 
@@ -153,6 +169,7 @@ def parse_translation(
         normalized_source=normalized,
         sentences=tuple(matched),
         notes=tuple(notes),
+        source_language=source_language,
     )
 
 
@@ -175,7 +192,7 @@ def parse_analysis(
         raise InvalidModelResponse("解析回复的 vocabulary 必须是数组")
 
     by_id = {sentence.id: sentence for sentence in translation.sentences}
-    direction = direction_for(translation.normalized_source)
+    direction = translation.direction
     english_by_id = {
         sentence.id: direction.english_text(sentence.source, sentence.translation)
         for sentence in translation.sentences
@@ -205,12 +222,15 @@ def parse_analysis(
         if not isinstance(grammar_raw, list):
             raise InvalidModelResponse("grammar 必须是数组")
         grammar: list[GrammarPoint] = []
+        chinese = sentence.translation if direction.source_language == "en" else sentence.source
         for point in grammar_raw:
             if not isinstance(point, dict):
                 raise InvalidModelResponse("每个语法点必须是 JSON 对象")
             quote = _require_nonempty_str(point.get("quote"), "语法 quote")
             if quote not in english_by_id[sentence.id]:
                 raise InvalidModelResponse("语法引用未出现在对应英文句子中")
+            target = _optional_text(point.get("target_quote"))
+            head = _optional_text(point.get("head"))
             grammar.append(
                 GrammarPoint(
                     quote=quote,
@@ -218,6 +238,9 @@ def parse_analysis(
                         point.get("plain_explanation"), "语法 plain_explanation"
                     ),
                     term=_require_nonempty_str(point.get("term"), "语法 term"),
+                    target_quote=target if target in chinese else "",
+                    head=head if head in english_by_id[sentence.id] else "",
+                    modifier=point.get("modifier") is True,
                 )
             )
         analyses.append(
@@ -226,6 +249,7 @@ def parse_analysis(
                 skeleton=skeleton,
                 structure_explanation=structure,
                 grammar=tuple(grammar),
+                reading_guide=_reading_guide(raw.get("reading_guide"), english_by_id[sentence.id]),
             )
         )
 
@@ -270,6 +294,7 @@ def parse_analysis(
                 meaning=meaning,
                 usage=usage,
                 occurrences=tuple(occurrences),
+                ipa=_optional_text(raw.get("ipa")),
             )
         )
 
@@ -309,6 +334,7 @@ def _merge_vocabulary(
                 meaning=result[target].meaning,
                 usage=result[target].usage,
                 occurrences=tuple(merged),
+                ipa=result[target].ipa or entry.ipa,
             )
         else:
             index_by_key[key] = len(result)

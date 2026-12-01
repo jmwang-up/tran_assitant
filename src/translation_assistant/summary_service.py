@@ -12,7 +12,6 @@ from translation_assistant.errors import (
     TranslationAssistantError,
 )
 from translation_assistant.model_client import ModelClient
-from translation_assistant.languages import direction_for
 
 if TYPE_CHECKING:
     from translation_assistant.history_store import HistoryEntry
@@ -44,7 +43,7 @@ class SummaryCancelled(TranslationAssistantError):
 
 def _entry_lines(entry: HistoryEntry) -> Iterator[str]:
     translation = entry.translation
-    direction = direction_for(translation.normalized_source)
+    direction = translation.direction
     yield f"\n记录 {entry.id}（{entry.created_at.date().isoformat()}，{direction.label}）\n"
     yield f"{direction.source_label}：{translation.original_source}\n"
     for sentence in translation.sentences:
