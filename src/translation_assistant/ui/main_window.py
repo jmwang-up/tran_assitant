@@ -133,6 +133,10 @@ class MainWindow(QMainWindow):
         self.library_button.toggled.connect(self._toggle_library)
         self.library_button.hide()
         header.addWidget(self.library_button)
+        self.exam_button = QPushButton("考试备考")
+        self.exam_button.clicked.connect(self._open_exam)
+        self.exam_button.hide()
+        header.addWidget(self.exam_button)
         self.settings_button = QPushButton("设置")
         self.settings_button.setObjectName("settings-button")
         self.settings_button.clicked.connect(self.settings_requested)
@@ -271,6 +275,11 @@ class MainWindow(QMainWindow):
         self.library = page
         self.work_pages.addWidget(page)
         self.library_button.show()
+        self.exam_button.show()
+
+    def _open_exam(self) -> None:
+        self.library.tabs.setCurrentWidget(self.library.exam_page)
+        self.library_button.setChecked(True)
 
     def _toggle_library(self, show: bool) -> None:
         if self.library is None:
@@ -278,6 +287,8 @@ class MainWindow(QMainWindow):
         if show:
             self.library.refresh()
         self.work_pages.setCurrentWidget(self.library if show else self.workspace)
+        self.exam_button.setVisible(not show)
+        self.config_hint.setVisible(not show and not self._config_complete)
         self.library_button.setText("返回翻译" if show else "历史与学习")
 
     def _change_direction(self) -> None:
@@ -367,7 +378,7 @@ class MainWindow(QMainWindow):
         self._preferences = Preferences.load(self._qsettings)
         self._apply_translation_preferences()
         self.apply_font_size(self._preferences.font_size)
-        self.config_hint.setVisible(not self._config_complete)
+        self.config_hint.setVisible(not self._config_complete and not self.library_button.isChecked())
         effective = self._config_complete and self._preferences.grammar_enabled
         if effective != self._grammar_enabled:
             self._on_grammar_toggled(effective)

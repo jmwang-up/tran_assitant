@@ -173,6 +173,16 @@ class HistoryStore:
                     day TEXT PRIMARY KEY,
                     completed INTEGER NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS exam_target (
+                    singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+                    exam_id TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS exam_results (
+                    exam_id TEXT NOT NULL,
+                    question_id TEXT NOT NULL,
+                    mastered INTEGER NOT NULL CHECK (mastered IN (0, 1)),
+                    PRIMARY KEY (exam_id, question_id)
+                );
                 COMMIT;
             """)
 
@@ -185,6 +195,31 @@ class HistoryStore:
                 yield connection
         except (sqlite3.Error, ValueError, TypeError, KeyError, RecursionError, OverflowError, OSError):
             raise StorageError("无法读写历史记录或总结报告，请检查存储目录及数据文件") from None
+
+    def get_exam_target(self) -> str:
+        with self._connect() as connection:
+            row = connection.execute("SELECT exam_id FROM exam_target WHERE singleton = 1").fetchone()
+            return row["exam_id"] if row else "cet4"
+
+    def set_exam_target(self, exam_id: str) -> None:
+        with self._connect() as connection:
+            connection.execute("""
+                INSERT INTO exam_target (singleton, exam_id) VALUES (1, ?)
+                ON CONFLICT(singleton) DO UPDATE SET exam_id = excluded.exam_id
+            """, (exam_id,))
+
+    def exam_results(self, exam_id: str) -> dict[str, bool]:
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT question_id, mastered FROM exam_results WHERE exam_id = ?", (exam_id,))
+            return {row["question_id"]: bool(row["mastered"]) for row in rows}
+
+    def record_exam_answer(self, exam_id: str, question_id: str, mastered: bool) -> None:
+        with self._connect() as connection:
+            connection.execute("""
+                INSERT INTO exam_results (exam_id, question_id, mastered) VALUES (?, ?, ?)
+                ON CONFLICT(exam_id, question_id) DO UPDATE SET mastered = excluded.mastered
+            """, (exam_id, question_id, int(mastered)))
 
     def save_translation(self, result: TranslationResult, *, created_at: datetime | None = None) -> None:
         created_at = created_at or datetime.now().astimezone()

@@ -10,6 +10,7 @@ import pytest
 from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import QFileDialog
 
+from translation_assistant import __version__
 from translation_assistant.domain import TaskSnapshot
 from translation_assistant.errors import InvalidModelResponse, ModelRequestError
 from translation_assistant.model_registry import ModelRegistry, ModelService
@@ -88,7 +89,7 @@ def test_trial_uses_candidate_and_export_has_no_trial_text_or_names(qtbot, tmp_p
         dialog.export_button.click()
     report = output.read_text(encoding='utf-8')
     assert dialog.diagnostics.model_code(calls[0]) in report
-    assert "ok" in report and "0.2.0" in report
+    assert "ok" in report and __version__ in report
     assert not any(text in report for text in ['中文样例', 'test.example', 'example-key', 'candidate', 'current'])
 
 

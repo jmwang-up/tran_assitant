@@ -234,6 +234,7 @@ class ResultView(QWidget):
 
     sentence_selected = Signal(str)
     question_requested = Signal(str)
+    exam_coaching_requested = Signal()
     source_range_requested = Signal(int, int)
     word_save_requested = Signal(object, str, str)
 
@@ -323,7 +324,16 @@ class ResultView(QWidget):
         self.question_button.setObjectName("followup-question-button")
         self.question_button.setEnabled(False)
         self.question_button.clicked.connect(self._on_question_submit)
-        section_layout.addWidget(self.question_button, 0, Qt.AlignLeft)
+        question_actions = QHBoxLayout()
+        question_actions.addWidget(self.question_button)
+        self.exam_coach_button = QPushButton("AI 备考讲解")
+        self.exam_coach_button.setToolTip("用当前模型，按所选考试讲解正在讨论的英文句子。")
+        self.exam_coach_button.setEnabled(False)
+        self.exam_coach_button.hide()
+        self.exam_coach_button.clicked.connect(self.exam_coaching_requested)
+        question_actions.addWidget(self.exam_coach_button)
+        question_actions.addStretch()
+        section_layout.addLayout(question_actions)
         self.answer_label = _plain_label("", "followup-answer-label")
         section_layout.addWidget(self.answer_label)
         grammar_layout.addWidget(self._followup_section)
@@ -429,6 +439,7 @@ class ResultView(QWidget):
         self._current_sentences = {}
         self._follow_up_sentence_id = None
         self.question_button.setEnabled(False)
+        self.exam_coach_button.setEnabled(False)
         translation, analysis = snapshot.translation, snapshot.analysis
         source = translation.normalized_source if translation is not None else snapshot.source
         direction = translation.direction if translation else direction_for(source, snapshot.source_language)
@@ -530,6 +541,7 @@ class ResultView(QWidget):
         self._follow_up_sentence_id = sentence_id
         self.answer_label.setText("")
         self.question_button.setEnabled(True)
+        self.exam_coach_button.setEnabled(True)
 
     def _set_listen_sentence(self, sentence: Sentence) -> None:
         self._listen_id = sentence.id

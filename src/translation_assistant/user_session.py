@@ -7,6 +7,7 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 from translation_assistant.accounts import AccountError
 from translation_assistant.analysis_service import AnalysisService
 from translation_assistant.diagnostics import SessionDiagnostics
+from translation_assistant.exam_content import COACHING_FOCUS, EXAMS
 from translation_assistant.errors import ConfigurationError
 from translation_assistant.history_store import HistoryStore, StorageError
 from translation_assistant.login_state import LoginStateError, LoginStateStore
@@ -69,6 +70,8 @@ class UserSession(QObject):
         self.coordinator.snapshot_changed.connect(self.window.diagnostics.observe)
         self.window.attach_library(HistoryPage(self.store, summary_client_factory=self.summary_client))
         self.window.result_view.word_save_requested.connect(self._save_word)
+        self.window.result_view.exam_coach_button.show()
+        self.window.result_view.exam_coaching_requested.connect(self._ask_exam_question)
         self.quick_coordinator = TaskCoordinator(self.service, self)
         self.quick_coordinator.snapshot_changed.connect(self.window.diagnostics.observe_quick)
         self.quick = QuickTranslationDialog(self.quick_coordinator, self.qsettings, self.window)
@@ -107,6 +110,18 @@ class UserSession(QObject):
         else:
             message = f"已收入生词本：{entry.lemma}" if added else f"这条例句已在生词本中：{entry.lemma}"
         self.window.result_view.show_word_feedback(message)
+
+    def _ask_exam_question(self) -> None:
+        try:
+            exam = self.store.get_exam_target()
+        except StorageError as exc:
+            self.window.show_history_error(str(exc))
+            return
+        if exam not in EXAMS:
+            exam = "cet4"
+        question = (f"我在备考{EXAMS[exam]}。请围绕当前选中的这一句，用中文解释一个值得练习的点，"
+                    f"引用句中的英文作为依据。{COACHING_FOCUS[exam]} 练习留给我先作答。")
+        self.coordinator.ask(question)
 
     def _settings(self):
         try:
