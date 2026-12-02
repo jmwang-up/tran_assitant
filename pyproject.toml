@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "translation-assistant"
-version = "0.4.0"
+version = "0.5.0"
 description = "Windows 英文阅读翻译助手：中英互译并讲解英语语法与词汇"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -22,6 +22,7 @@ dev = [
 where = ["src"]
 
 [tool.setuptools.package-data]
+"translation_assistant" = ["data/*.tsv", "data/*.txt"]
 "translation_assistant.ui" = ["application.ico"]
 
 [tool.pytest.ini_options]

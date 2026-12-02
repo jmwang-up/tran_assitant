@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
 from translation_assistant.history_store import StorageError
 from translation_assistant.ui.exam_controller import ExamController
 from translation_assistant.ui.exam_workspace import ExamWorkspace
+from translation_assistant.ui.exam_vocabulary_page import ExamVocabularyPage
 from translation_assistant.ui.summary_dialog import SummaryRangeDialog, SummaryReportDialog
 from translation_assistant.ui.learning_page import LearningPage
 from translation_assistant.validation import render_translation
@@ -116,6 +117,8 @@ class HistoryPage(QWidget):
         self.exam_page = ExamWorkspace(store)
         self.exam_controller = ExamController(self.exam_page.generated, store, self._client_factory)
         self.tabs.addTab(self.exam_page, "考试备考")
+        self.vocab_page = ExamVocabularyPage(store)
+        self.tabs.addTab(self.vocab_page, "背单词")
         layout.addWidget(self.tabs, 1)
         self.entries_list.itemSelectionChanged.connect(self._show_entry)
         self.reports_list.itemSelectionChanged.connect(self._show_report)
@@ -191,7 +194,7 @@ class HistoryPage(QWidget):
         self.filter_combo.setVisible(records_tab)
         self.range_widget.setVisible(records_tab and self.filter_combo.currentText() == "自选范围")
         page = self.tabs.currentWidget()
-        practice = page in (self.learning_page, self.exam_page)
+        practice = page in (self.learning_page, self.exam_page, self.vocab_page)
         self.count_label.setVisible(not practice)
         if practice:
             page.refresh()
@@ -272,7 +275,7 @@ class HistoryPage(QWidget):
 
     def _update_buttons(self, *_args) -> None:
         reports = self.tabs.currentIndex() == 1
-        learning = self.tabs.currentWidget() in (self.learning_page, self.exam_page)
+        learning = self.tabs.currentWidget() in (self.learning_page, self.exam_page, self.vocab_page)
         for button in (self.delete_selected_button, self.delete_range_button, self.copy_button, self.summary_button):
             button.setVisible(not learning)
         selected = self.entries_list.selectedItems()
@@ -373,6 +376,7 @@ class HistoryPage(QWidget):
         self.learning_page.shutdown()
         self.exam_controller.shutdown()
         self.exam_page.shutdown()
+        self.vocab_page.shutdown()
         self.search_timer.stop()
         for dialog in self.findChildren(QDialog):
             if dialog.isVisible():

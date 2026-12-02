@@ -121,6 +121,14 @@ python -m translation_assistant
 
 这些练习用于练习阅读、翻译和书面表达。练习结果记录本地掌握情况，不换算官方考试分数。
 
+## 考试背单词
+
+从主窗口点「背单词」，选择与目标考试对应的词表。先看英文尝试回忆，再点「查看释义」，选「记住了」或「还不熟」。精选词有原创中英文例句，「朗读」使用电脑中已安装的英语语音。
+
+- 默认每个方向每天学 10 个新词，完成后可点「再学 10 个新词」。当天到期的旧词优先复习。
+- 「还不熟」的词次日再练。连续记住的词按 1、3、7、14、30 天的间隔复习。词表、释义与进度都在本机，无需配置模型。
+- 四六级依大纲主词和精选派生词整理，考研、雅思和托福结合考试要求与词典标签编制。各方向的依据和收录数量见[词表说明](docs/exam-vocabulary.md)。
+
 ## 本机数据位置
 
 数据保存在 Qt 的 `AppLocalDataLocation` 下的 `local-accounts/` 目录，Windows 通常为
@@ -158,7 +166,7 @@ users/<账号UUID>/history.sqlite3      当前用户翻译记录、收藏句、�
 
 ## 打包交付（Windows）
 
-Windows x64 便携版完整 ZIP：`dist/translation_assistant-windows-x64.zip`，旁边的 `.zip.sha256` 为校验文件。本轮版本包名为 `translation_assistant-windows-x64-0.4.0.zip`。
+Windows x64 便携版完整 ZIP：`dist/translation_assistant-windows-x64.zip`，旁边的 `.zip.sha256` 为校验文件。本轮版本包名为 `translation_assistant-windows-x64-0.5.0.zip`。
 
 使用时把 ZIP **完整解压**，双击文件夹中的 `translation_assistant.exe`，无需安装 Python；保留同目录的 `_internal`。首次启动注册或登录本机账号，再到设置中配置模型服务。更新程序可替换程序目录，用户数据仍保存在 Windows 用户目录。
 

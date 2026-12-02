@@ -137,6 +137,10 @@ class MainWindow(QMainWindow):
         self.exam_button.clicked.connect(self._open_exam)
         self.exam_button.hide()
         header.addWidget(self.exam_button)
+        self.vocab_button = QPushButton("背单词")
+        self.vocab_button.clicked.connect(self._open_vocab)
+        self.vocab_button.hide()
+        header.addWidget(self.vocab_button)
         self.settings_button = QPushButton("设置")
         self.settings_button.setObjectName("settings-button")
         self.settings_button.clicked.connect(self.settings_requested)
@@ -276,6 +280,11 @@ class MainWindow(QMainWindow):
         self.work_pages.addWidget(page)
         self.library_button.show()
         self.exam_button.show()
+        self.vocab_button.show()
+
+    def _open_vocab(self) -> None:
+        self.library.tabs.setCurrentWidget(self.library.vocab_page)
+        self.library_button.setChecked(True)
 
     def _open_exam(self) -> None:
         self.library.tabs.setCurrentWidget(self.library.exam_page)
@@ -288,6 +297,7 @@ class MainWindow(QMainWindow):
             self.library.refresh()
         self.work_pages.setCurrentWidget(self.library if show else self.workspace)
         self.exam_button.setVisible(not show)
+        self.vocab_button.setVisible(not show)
         self.config_hint.setVisible(not show and not self._config_complete)
         self.library_button.setText("返回翻译" if show else "历史与学习")
 

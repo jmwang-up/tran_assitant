@@ -22,7 +22,8 @@ from translation_assistant.domain import (
     VocabularyOccurrence,
 )
 from translation_assistant.errors import TranslationAssistantError
-from translation_assistant.exam_content import Question, prompt_key
+from translation_assistant.exam_content import EXAMS, Question, prompt_key
+from translation_assistant.exam_vocabulary import vocabulary_index, vocabulary_words
 
 
 class StorageError(TranslationAssistantError):
@@ -63,6 +64,19 @@ def _decode_exam_question(row: sqlite3.Row) -> Question:
                     tuple(json.loads(row["choices"])), row["answer"], row["explanation"])
 
 
+@dataclass(frozen=True, slots=True)
+class VocabSession:
+    headword: str | None
+    is_review: bool
+    total: int
+    learned: int
+    due: int
+    new_left: int
+    next_due: date | None
+    new_limit: int
+
+
+VOCAB_DAILY_NEW = 10
 DAILY_REVIEW_LIMIT = 5
 _REVIEW_INTERVALS = (1, 3, 7, 14, 30)
 _CARD_FIELDS = "id, kind, term, meaning, part_of_speech, usage, english, chinese"
@@ -229,6 +243,18 @@ class HistoryStore:
                     UNIQUE (exam_id, prompt_key),
                     UNIQUE (batch_id, position)
                 );
+                CREATE TABLE IF NOT EXISTS vocab_target (
+                    singleton INTEGER PRIMARY KEY CHECK (singleton = 1), exam_id TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS vocab_progress (
+                    exam_id TEXT NOT NULL, headword TEXT NOT NULL, first_day TEXT NOT NULL,
+                    level INTEGER NOT NULL, next_review TEXT NOT NULL,
+                    PRIMARY KEY (exam_id, headword)
+                );
+                CREATE TABLE IF NOT EXISTS vocab_days (
+                    exam_id TEXT NOT NULL, day TEXT NOT NULL, extra INTEGER NOT NULL,
+                    PRIMARY KEY (exam_id, day)
+                );
                 COMMIT;
             """)
 
@@ -241,6 +267,80 @@ class HistoryStore:
                 yield connection
         except (sqlite3.Error, ValueError, TypeError, KeyError, RecursionError, OverflowError, OSError):
             raise StorageError("无法读写历史记录或总结报告，请检查存储目录及数据文件") from None
+
+    def get_vocab_target(self) -> str:
+        with self._connect() as db:
+            row = db.execute("SELECT exam_id FROM vocab_target WHERE singleton = 1").fetchone()
+            return row["exam_id"] if row else "cet4"
+
+    def set_vocab_target(self, exam_id: str) -> None:
+        if exam_id not in EXAMS:
+            raise StorageError("请选择可用的考试词表。")
+        with self._connect() as db:
+            db.execute("""
+                INSERT INTO vocab_target(singleton, exam_id) VALUES (1, ?)
+                ON CONFLICT(singleton) DO UPDATE SET exam_id = excluded.exam_id
+            """, (exam_id,))
+
+    def _vocab_session(self, db, exam_id: str, day: date) -> VocabSession:
+        if exam_id not in EXAMS:
+            raise StorageError("请选择可用的考试词表。")
+        words = vocabulary_words(exam_id)
+        day_key = day.isoformat()
+        # Intersect with this release's deck. Previous progress survives a syllabus revision.
+        word_ids = vocabulary_index(exam_id)
+        progress = {r["headword"]: r for r in db.execute("""
+            SELECT headword, first_day, next_review, level FROM vocab_progress
+            WHERE exam_id = ? ORDER BY next_review, level, rowid
+        """, (exam_id,)) if r["headword"] in word_ids}
+        row = db.execute("SELECT extra FROM vocab_days WHERE exam_id = ? AND day = ?",
+                         (exam_id, day_key)).fetchone()
+        limit = VOCAB_DAILY_NEW + (row["extra"] if row else 0)
+        learned_today = sum(r["first_day"] == day_key for r in progress.values())
+        new_left = min(len(words) - len(progress), max(0, limit - learned_today))
+        due = [r["headword"] for r in progress.values() if r["next_review"] <= day_key]
+        future = next((r["next_review"] for r in progress.values() if r["next_review"] > day_key), None)
+        headword = due[0] if due else None
+        if not due and new_left:
+            headword = next(w for w in words if w not in progress)
+        return VocabSession(headword, bool(due), len(words), len(progress), len(due),
+                            new_left, date.fromisoformat(future) if future else None, limit)
+
+    def vocabulary_session(self, exam_id: str, today: date | None = None) -> VocabSession:
+        with self._connect() as db:
+            return self._vocab_session(db, exam_id, today or date.today())
+
+    def grade_vocab_word(self, exam_id: str, headword: str, *, remembered: bool,
+                         today: date | None = None) -> bool:
+        today = today or date.today()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if not headword or self._vocab_session(db, exam_id, today).headword != headword:
+                return False
+            row = db.execute("SELECT level FROM vocab_progress WHERE exam_id = ? AND headword = ?",
+                             (exam_id, headword)).fetchone()
+            previous = row["level"] if row else 0
+            level = min(previous + 1, len(_REVIEW_INTERVALS)) if remembered else 0
+            next_day = today + timedelta(days=_REVIEW_INTERVALS[max(level - 1, 0)])
+            db.execute("""
+                INSERT INTO vocab_progress(exam_id, headword, first_day, level, next_review)
+                VALUES (?, ?, ?, ?, ?) ON CONFLICT(exam_id, headword) DO UPDATE SET
+                    level = excluded.level, next_review = excluded.next_review
+            """, (exam_id, headword, today.isoformat(), level, next_day.isoformat()))
+            return True
+
+    def add_vocab_batch(self, exam_id: str, today: date | None = None) -> bool:
+        today = today or date.today()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            state = self._vocab_session(db, exam_id, today)
+            if state.headword is not None or state.learned >= state.total:
+                return False
+            db.execute("""
+                INSERT INTO vocab_days(exam_id, day, extra) VALUES (?, ?, ?)
+                ON CONFLICT(exam_id, day) DO UPDATE SET extra = extra + excluded.extra
+            """, (exam_id, today.isoformat(), VOCAB_DAILY_NEW))
+            return True
 
     def get_exam_target(self) -> str:
         with self._connect() as connection:

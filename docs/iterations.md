@@ -294,3 +294,24 @@ Windows 11 x64 在独立账号设置与冻结源码上执行 `python -I -B -u -X
 **交付**　Windows 下载目录 `C:\Users\jiami\Downloads\translation_assistant-windows-x64-0.4.0.zip` 和项目 `dist/` 中的版本包、通用包均已交付，保留原 0.3.0 版本包。三个副本及各自的校验文件均通过复核，ZIP 通过完整 CRC 校验，共 219 项，58,178,715 字节，SHA-256 为 `f05cde56df405f05882a1c064040827073ffb2bf9de6c1ee90c0189cf03a7217`。
 
 已清理临时构建环境、示例账号和测试数据库。系统输入法占用的两份日志留在临时配置目录中，位于仓库和发布包以外。
+
+## 第十六轮 · 按考试背单词 0.5.0
+
+**需求与时间**　2026-12-02。用户希望根据考试类型背单词，词表按当前考试范围确定，使用静态内容。[执行计划](superpowers/plans/2026-12-02-exam-vocabulary.md) · [来源、核对方法和各方向收词量](exam-vocabulary.md)
+
+**实际交付**
+
+- 主窗口和「历史与学习」均可进入「背单词」。七个方向共 10,821 个不同词形键，四级 4,133 词、六级 5,418 词、考研英语一 4,805 词、英语二 4,804 词、雅思学术类和培训类各 5,055 词、托福 6,991 词。考试范围、中文释义和精选双语例句随程序发布。
+- 四六级按教育考试院现行公开大纲提取基础和星号词，处理同形词、拼写变体与专名，并优先呈现精选词及相关派生词。考研结合 2027 年版大纲书目与研招网的说明，雅思及托福结合当前官方任务范围；这些方向的扩展词采用固定版本 ECDICT 的考种标签。收录数据附 MIT 授权。
+- 先回忆英文，再查看释义，标记「记住了」或「还不熟」。精选的 196 个词提供原创英文例句和中文翻译，146 条人工校订补充常用义、词性、大小写或专名。可手动调用本地英语语音朗读。
+- 每天每考试默认 10 个新词，到期旧词优先；完成后可主动追加 10 个。「还不熟」次日重见，连续记住按 1、3、7、14、30 天复习。账号、考试及出题模块的目标分别保存，保留阅读输入。并发及重复评分在同一事务内复核当前词，避免重复扣减名额。
+
+**专项验证**　运行 `QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q tests/test_exam_vocab_workflow.py tests/test_exam_vocabulary_page.py tests/test_exam_vocabulary_store.py tests/test_exam_vocabulary_catalog.py tests/test_exam_word_cards.py`，11 项通过。覆盖七个词表与全部释义、精选例句、账号切换、旧库升级、重启恢复、每日追加、复习日期、并发评分和无模型调用。额外核对归档词典、授权与源数据构建流程。词库 TSV 为 937,870 字节，SHA-256 为 `9db67beb29230f564ccfdad9f938812b1eda0aa5913d7771ad5c123dc876feaf`。
+
+**已知限制**　考研英语没有按 2027 纸质大纲附录逐词核验；雅思、托福扩展词为面向考试能力的编选范围。扩展词以释义为主，双语例句集中在精选卡。朗读依赖系统提供英语语音。
+
+**验证与构建**　Linux 运行 `QT_QPA_PLATFORM=offscreen XDG_CONFIG_HOME=/tmp/tran05-final .venv/bin/python -m pytest -q -p no:cacheprovider --tb=short`，660 项中 658 项通过，2 项 Windows 专属用例跳过，耗时 55.17 秒。用固定源文件重新运行 `tools/build_exam_vocabulary.py`，生成的词库与发布文件逐字节一致。在主窗口 720 × 480 尺寸下，逐一切换七个方向并显示精选词释义和例句，背词面板无需横向滚动。
+
+Windows 11 x64 使用 `python -I -B -u -X utf8 .build/validate_windows.py <快照目录>` 运行全量回归，658 项通过，2 项非 Windows 分支跳过，耗时 69.84 秒。使用 Python 3.12.10、PySide6 6.12.0、PyInstaller 6.22.3 按 `packaging/windows.spec` 构建，再通过 `packaging/create_portable_zip.py` 归档。构建快照共 125 个文件，解压所得 TSV 和 ECDICT 授权与仓库版本逐字节一致。
+
+**Windows 实机与交付**　在隔离配置中从 ZIP 解压运行，登录与示例账号主窗口均能正常显示图标并退出。未配置模型的示例账号点击「背单词」，展示 lecture、查看释义并标记「记住了」。第二次启动后显示 schedule，核对释义和数据库中已学词数为 1。下载目录中的 `translation_assistant-windows-x64-0.5.0.zip` 与项目 `dist/` 下的版本包、通用包共有三个副本。三者 CRC、SHA-256 及对应校验文件全部匹配。ZIP 含 221 项，58,579,972 字节，SHA-256 为 `e7b75122008f3120989766ce6002170486d7b773732d4566f51a087211cdc34a`。
