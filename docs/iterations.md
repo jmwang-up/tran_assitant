@@ -315,3 +315,24 @@ Windows 11 x64 在独立账号设置与冻结源码上执行 `python -I -B -u -X
 Windows 11 x64 使用 `python -I -B -u -X utf8 .build/validate_windows.py <快照目录>` 运行全量回归，658 项通过，2 项非 Windows 分支跳过，耗时 69.84 秒。使用 Python 3.12.10、PySide6 6.12.0、PyInstaller 6.22.3 按 `packaging/windows.spec` 构建，再通过 `packaging/create_portable_zip.py` 归档。构建快照共 125 个文件，解压所得 TSV 和 ECDICT 授权与仓库版本逐字节一致。
 
 **Windows 实机与交付**　在隔离配置中从 ZIP 解压运行，登录与示例账号主窗口均能正常显示图标并退出。未配置模型的示例账号点击「背单词」，展示 lecture、查看释义并标记「记住了」。第二次启动后显示 schedule，核对释义和数据库中已学词数为 1。下载目录中的 `translation_assistant-windows-x64-0.5.0.zip` 与项目 `dist/` 下的版本包、通用包共有三个副本。三者 CRC、SHA-256 及对应校验文件全部匹配。ZIP 含 221 项，58,579,972 字节，SHA-256 为 `e7b75122008f3120989766ce6002170486d7b773732d4566f51a087211cdc34a`。
+
+## 第十七轮 · 背单词回看 0.5.1
+
+**需求与时间**　2026-12-02。用户在背词时需要找回前面学过的单词，继续保留当前学习位置。
+
+**本轮改动**
+
+- 背词页提供「上一个词」「下一个词」和「返回当前进度」。回看时可在下拉列表中直接选择当前考试的已学词，查看释义、已有例句和译文，或朗读屏幕上的词。当天学习结束后也能进入回看。
+- 每个账号、每个考试方向单独浏览。按最近一次有效评分倒序排列，每个词只显示一次。已学词的显示和朗读均不写入评分、学习名额或复习日程。
+- 返回学习时保留当前卡原先的释义展开状态；如果学习进度已在其他窗口推进，则回到最新任务并隐藏新卡的释义。
+- 旧版数据库升级时保留原有学习记录。0.5.0 缺少最后一次复习顺序，未在新版评分的旧词按首次学习日期和同日录入顺序倒序呈现。新版评分在原学习事务内记录顺序，重复点击不会改变排序。
+
+**专项验证**　使用真实 Qt 学习窗口和临时 SQLite 数据库验证前后翻词、下拉列表跳转、外部进度刷新、切换考试及账号、重开后回看和当天学完后返回。回看前后的数据库转储完全一致。真实 720 × 480 主窗口中从已学的第四个词跳回 lecture，再返回当前词 deadline；导航按钮可见且词卡没有横向滚动。
+
+**验证命令与结果**　`QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q tests/test_exam_vocab_browse.py` 共 5 项通过，包括当前恰好是最近一次评分的到期词时优先回看另一个词。两项新增存储回归验证了 0.5.0 表结构直接升级及并发评分下的回看顺序。Linux 完整执行 `QT_QPA_PLATFORM=offscreen XDG_CONFIG_HOME=/tmp/tran051-final .venv/bin/python -m pytest -q -p no:cacheprovider --tb=short`，665 项通过，2 项 Windows 专属用例跳过，耗时 54.97 秒。
+
+Windows 11 x64 对相同的 126 文件快照执行 `python -I -B -u -X utf8 .build/validate_windows.py <快照目录>`，665 项通过，2 项非 Windows 分支跳过，耗时 72.80 秒。使用 Python 3.12.10、PySide6 6.12.0 和 PyInstaller 6.22.3 按 `packaging/windows.spec` 构建，再通过 `packaging/create_portable_zip.py` 归档。
+
+**Windows 实机验收**　在隔离示例账号中从 ZIP 解压后启动程序三次。先学习 lecture、schedule，当前词变为 assignment。再次启动后展开 assignment 的释义，实际点击「上一个词」依次看到 schedule、lecture，又通过「下一个词」回到 schedule；返回当前进度时 assignment 的释义仍然展开。第三次启动后再核对最近学过的词和当前进度。三个阶段的已学词数均为 2，今日剩余新词数均为 8，回看和重启前后的词汇进度表逐项相同。
+
+**交付**　`C:\Users\jiami\Downloads\translation_assistant-windows-x64-0.5.1.zip`、项目 `dist/` 中的版本包和通用包，三个副本与校验文件均通过 SHA-256 及 ZIP CRC 复核。ZIP 共 221 项、58,582,579 字节，SHA-256 为 `4d3cf1f5fc0faaf1c6dc430139236f5adfd013f4d7ae409d614951642d30240a`。

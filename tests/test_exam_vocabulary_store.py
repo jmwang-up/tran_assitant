@@ -55,3 +55,43 @@ def test_stale_click_cannot_grade_next_card_or_duplicate_review(tmp_path):
         session = store.vocabulary_session("cet6", today)
         assert session.next_due == today + timedelta(days=interval)
     assert not store.grade_vocab_word("cet6", "not-a-vocabulary-headword", remembered=True, today=today)
+
+
+def test_legacy_learned_words_order_and_read_only_lookup(tmp_path):
+    path = tmp_path / "old-vocabulary.sqlite3"
+    with sqlite3.connect(path) as db:
+        db.execute("""CREATE TABLE vocab_progress (
+            exam_id TEXT NOT NULL, headword TEXT NOT NULL, first_day TEXT NOT NULL,
+            level INTEGER NOT NULL, next_review TEXT NOT NULL, PRIMARY KEY (exam_id, headword)
+        )""")
+        db.executemany("INSERT INTO vocab_progress VALUES (?, ?, ?, 1, '2026-12-05')", [
+            ("cet4", "lecture", "2026-12-02"), ("cet4", "schedule", "2026-12-02"),
+            ("cet4", "campus", "2026-12-01"), ("cet6", "claim", "2026-12-03"),
+            ("cet4", "retired-test-word", "2026-12-04"),
+        ])
+    store = HistoryStore(path)
+    today = date(2026, 12, 4)
+    session = store.vocabulary_session("cet4", today)
+    assert store.learned_vocab_words("cet4") == ("schedule", "lecture", "campus")
+    assert store.learned_vocab_words("cet6") == ("claim",)
+    assert store.vocabulary_session("cet4", today) == session
+    assert store.grade_vocab_word("cet4", session.headword, remembered=False, today=today)
+    assert HistoryStore(path).learned_vocab_words("cet4") == (session.headword, "schedule", "lecture", "campus")
+    assert HistoryStore(tmp_path / "another-account.sqlite3").learned_vocab_words("cet4") == ()
+
+
+def test_recent_review_moves_one_word_to_front_once(tmp_path):
+    store = HistoryStore(tmp_path / "learning.sqlite3")
+    today = date(2026, 12, 2)
+    first = store.vocabulary_session("cet4", today).headword
+    assert store.grade_vocab_word("cet4", first, remembered=True, today=today)
+    second = store.vocabulary_session("cet4", today).headword
+    assert store.grade_vocab_word("cet4", second, remembered=True, today=today)
+    assert store.learned_vocab_words("cet4") == (second, first)
+    tomorrow = today + timedelta(days=1)
+    with ThreadPoolExecutor(2) as pool:
+        results = [pool.submit(store.grade_vocab_word, "cet4", first, remembered=True, today=tomorrow)
+                   for _ in range(2)]
+    assert sorted(task.result() for task in results) == [False, True]
+    assert not store.grade_vocab_word("cet4", first, remembered=True, today=tomorrow)
+    assert store.learned_vocab_words("cet4") == (first, second)

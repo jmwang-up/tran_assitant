@@ -160,7 +160,7 @@ class HistoryStore:
             raise StorageError("无法创建历史记录目录") from None
         with self._connect() as connection:
             connection.executescript("""
-                BEGIN;
+                BEGIN IMMEDIATE;
                 CREATE TABLE IF NOT EXISTS entries (
                     id TEXT PRIMARY KEY,
                     created_at TEXT NOT NULL,
@@ -248,15 +248,18 @@ class HistoryStore:
                 );
                 CREATE TABLE IF NOT EXISTS vocab_progress (
                     exam_id TEXT NOT NULL, headword TEXT NOT NULL, first_day TEXT NOT NULL,
-                    level INTEGER NOT NULL, next_review TEXT NOT NULL,
+                    level INTEGER NOT NULL, next_review TEXT NOT NULL, grade_order INTEGER,
                     PRIMARY KEY (exam_id, headword)
                 );
                 CREATE TABLE IF NOT EXISTS vocab_days (
                     exam_id TEXT NOT NULL, day TEXT NOT NULL, extra INTEGER NOT NULL,
                     PRIMARY KEY (exam_id, day)
                 );
-                COMMIT;
             """)
+            columns = {row["name"] for row in connection.execute("PRAGMA table_info(vocab_progress)")}
+            if "grade_order" not in columns:
+                connection.execute("ALTER TABLE vocab_progress ADD COLUMN grade_order INTEGER")
+            connection.execute("CREATE INDEX IF NOT EXISTS vocab_grade_order ON vocab_progress(exam_id, grade_order)")
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
@@ -310,6 +313,18 @@ class HistoryStore:
         with self._connect() as db:
             return self._vocab_session(db, exam_id, today or date.today())
 
+    def learned_vocab_words(self, exam_id: str) -> tuple[str, ...]:
+        """Most recently graded first; older versions recorded only the day of first study."""
+        if exam_id not in EXAMS:
+            raise StorageError("请选择可用的考试词表。")
+        words = vocabulary_index(exam_id)
+        with self._connect() as db:
+            rows = db.execute("""
+                SELECT headword FROM vocab_progress WHERE exam_id = ?
+                ORDER BY grade_order DESC, first_day DESC, rowid DESC
+            """, (exam_id,))
+            return tuple(row["headword"] for row in rows if row["headword"] in words)
+
     def grade_vocab_word(self, exam_id: str, headword: str, *, remembered: bool,
                          today: date | None = None) -> bool:
         today = today or date.today()
@@ -323,10 +338,12 @@ class HistoryStore:
             level = min(previous + 1, len(_REVIEW_INTERVALS)) if remembered else 0
             next_day = today + timedelta(days=_REVIEW_INTERVALS[max(level - 1, 0)])
             db.execute("""
-                INSERT INTO vocab_progress(exam_id, headword, first_day, level, next_review)
-                VALUES (?, ?, ?, ?, ?) ON CONFLICT(exam_id, headword) DO UPDATE SET
-                    level = excluded.level, next_review = excluded.next_review
-            """, (exam_id, headword, today.isoformat(), level, next_day.isoformat()))
+                INSERT INTO vocab_progress(exam_id, headword, first_day, level, next_review, grade_order)
+                VALUES (?, ?, ?, ?, ?, (SELECT coalesce(max(grade_order), 0) + 1
+                                        FROM vocab_progress WHERE exam_id = ?))
+                ON CONFLICT(exam_id, headword) DO UPDATE SET
+                    level = excluded.level, next_review = excluded.next_review, grade_order = excluded.grade_order
+            """, (exam_id, headword, today.isoformat(), level, next_day.isoformat(), exam_id))
             return True
 
     def add_vocab_batch(self, exam_id: str, today: date | None = None) -> bool:

@@ -19,7 +19,9 @@ class ExamVocabularyPage(QWidget):
         self._store = store
         self._closed = False
         self._exam = ""
-        self._headword = None
+        self._session = None
+        self._history = ()
+        self._history_index = -1
         self._revealed = False
         self.pronunciation = Pronunciation(self)
 
@@ -43,7 +45,16 @@ class ExamVocabularyPage(QWidget):
         self.scope = text_label()
         layout.addWidget(self.scope)
         self.progress = text_label("", "section-title")
-        layout.addWidget(self.progress)
+        self.history_combo = QComboBox()
+        self.history_combo.setAccessibleName("跳转到已学单词")
+        self.history_combo.setToolTip("选择要回看的已学词，最近学过的排在前面")
+        self.history_combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.history_combo.setMinimumContentsLength(10)
+        self.history_combo.hide()
+        progress_row = QHBoxLayout()
+        progress_row.addWidget(self.progress, 1)
+        progress_row.addWidget(self.history_combo)
+        layout.addLayout(progress_row)
 
         self.scroll, _, body = scroll_page("exam-vocabulary-card")
         layout.addWidget(self.scroll, 1)
@@ -92,7 +103,18 @@ class ExamVocabularyPage(QWidget):
         self.unfamiliar_button.clicked.connect(lambda: self._grade(False))
         self.familiar_button = QPushButton("记住了")
         self.familiar_button.clicked.connect(lambda: self._grade(True))
-        for button in (self.extra_button, self.reveal_button, self.unfamiliar_button, self.familiar_button):
+        self.previous_button = QPushButton("上一个词")
+        self.previous_button.setEnabled(False)
+        self.previous_button.clicked.connect(self._previous)
+        self.next_button = QPushButton("下一个词")
+        self.next_button.clicked.connect(self._next)
+        self.resume_button = QPushButton("返回当前进度")
+        self.resume_button.clicked.connect(self._resume)
+        self.next_button.hide()
+        self.resume_button.hide()
+        self.history_combo.activated.connect(self._browse)
+        for button in (self.previous_button, self.next_button, self.resume_button, self.extra_button,
+                       self.reveal_button, self.unfamiliar_button, self.familiar_button):
             actions.addWidget(button)
         actions.addStretch(1)
         layout.addLayout(actions)
@@ -105,7 +127,10 @@ class ExamVocabularyPage(QWidget):
         if self._store is None:
             self.setEnabled(False)
             self.card.hide()
-            self._set_revealed(False)
+            self.answer.hide()
+            self.reveal_button.hide()
+            self.familiar_button.hide()
+            self.unfamiliar_button.hide()
             self._notice("请先登录本机账号，再开始背单词。")
             return
         try:
@@ -113,42 +138,119 @@ class ExamVocabularyPage(QWidget):
             if target not in EXAMS:
                 target = "cet4"
             session = self._store.vocabulary_session(target)
+            if target != self._exam:
+                self._history = ()
+                self.history_combo.clear()
+                self._history_index = -1
+            elif self._history_index >= 0:
+                selected = self._history[self._history_index]
+                self._load_history(target)
+                self._history_index = self._history.index(selected) if selected in self._history else -1
         except StorageError as exc:
             self.setEnabled(False)
             self._notice(str(exc))
             return
         self.setEnabled(True)
-        changed = (target, session.headword) != (self._exam, self._headword)
-        self._exam, self._headword = target, session.headword
+        changed = target != self._exam or self._session is None or session.headword != self._session.headword
+        if changed:
+            self._revealed = False
+            self.pronunciation.stop()
+            self.scroll.verticalScrollBar().setValue(0)
+        self._exam, self._session = target, session
         with QSignalBlocker(self.exam_combo):
             self.exam_combo.setCurrentIndex(self.exam_combo.findData(target))
         self.scope.setText(EXAM_WORD_SOURCES[target][0])
         self.progress.setText(f"已学 {session.learned}/{session.total} 词 · 待复习 {session.due} · 今日可学新词 {session.new_left}")
         self._notice("")
-        self.card.setVisible(self._headword is not None)
-        self.empty.setVisible(self._headword is None)
-        self.extra_button.setVisible(self._headword is None and session.learned < session.total)
-        if self._headword is None:
+        self._render()
+
+    def _displayed_word(self):
+        if self._history_index >= 0:
+            return self._history[self._history_index]
+        return self._session.headword if self._session else None
+
+    def _load_history(self, exam):
+        words = self._store.learned_vocab_words(exam)
+        if words != self._history:
+            self._history = words
+            self.history_combo.clear()
+            self.history_combo.addItems([get_word_card(word).lemma for word in words])
+
+    def _previous(self):
+        if self._closed or not self._session:
+            return
+        if self._history_index < 0:
+            try:
+                self._load_history(self._exam)
+            except StorageError as exc:
+                self._notice(str(exc))
+                return
+            if len(self._history) > 1 and self._history[0] == self._session.headword:
+                self._browse(1)
+                return
+        self._browse(self._history_index + 1)
+
+    def _next(self):
+        if self._history_index == 0:
+            self._resume()
+        elif self._history_index > 0:
+            self._browse(self._history_index - 1)
+
+    def _browse(self, index):
+        if self._closed or not 0 <= index < len(self._history):
+            return
+        self.pronunciation.stop()
+        self._notice("")
+        self._history_index = index
+        self._render()
+        self.scroll.verticalScrollBar().setValue(0)
+
+    def _resume(self):
+        if self._closed or self._history_index < 0:
+            return
+        self.pronunciation.stop()
+        self._history_index = -1
+        self.refresh()
+        self.scroll.verticalScrollBar().setValue(0)
+
+    def _render(self):
+        session = self._session
+        browsing = self._history_index >= 0
+        word = self._displayed_word()
+        can_grade = not browsing and word is not None and self._revealed
+        has_previous = self._history_index + 1 < len(self._history) if browsing else session.learned > 0
+        self.previous_button.setEnabled(has_previous)
+        self.history_combo.setVisible(browsing)
+        self.next_button.setVisible(browsing)
+        self.resume_button.setVisible(browsing)
+        self.card.setVisible(word is not None)
+        self.empty.setVisible(word is None)
+        self.extra_button.setVisible(word is None and session.learned < session.total)
+        self.reveal_button.setVisible(word is not None and not browsing and not self._revealed)
+        self.familiar_button.setVisible(can_grade)
+        self.unfamiliar_button.setVisible(can_grade)
+        self.answer.setVisible(browsing or can_grade)
+        if word is None:
             message = "今天的背词任务已完成。"
             if session.learned < session.total:
                 message += "可以再学一组，也可以明天继续。"
             if session.next_due:
                 message += f"下次复习：{session.next_due.isoformat()}。"
             self.empty.setText(message)
+            return
+        card = get_word_card(word)
+        self.word_label.setText(card.lemma)
+        if browsing:
+            self.history_combo.setCurrentIndex(self._history_index)
+            self.stage.setText("已学词回看")
         else:
-            self.word_label.setText(get_word_card(self._headword).lemma)
             self.stage.setText("到期复习" if session.is_review else "新词")
-        if changed:
-            self.pronunciation.stop()
-            self.scroll.verticalScrollBar().setValue(0)
-        self._set_revealed(self._revealed and not changed)
-
-    def _set_revealed(self, revealed):
-        self._revealed = revealed
-        self.answer.setVisible(revealed)
-        self.reveal_button.setVisible(self._headword is not None and not revealed)
-        self.familiar_button.setVisible(revealed)
-        self.unfamiliar_button.setVisible(revealed)
+        if browsing or can_grade:
+            self.meaning.setText("　".join(value for value in (card.part_of_speech, card.meaning) if value))
+            self.example.setVisible(bool(card.example))
+            self.translation.setVisible(bool(card.translation))
+            self.example.setText(card.example)
+            self.translation.setText(card.translation)
 
     def _select_exam(self):
         target = self.exam_combo.currentData()
@@ -164,22 +266,17 @@ class ExamVocabularyPage(QWidget):
         self.refresh()
 
     def _reveal(self):
-        if self._closed or not self._headword or self._revealed:
+        if self._closed or self._history_index >= 0 or not self._displayed_word() or self._revealed:
             return
-        card = get_word_card(self._headword)
-        self.meaning.setText("　".join(value for value in (card.part_of_speech, card.meaning) if value))
-        self.example.setVisible(bool(card.example))
-        self.translation.setVisible(bool(card.translation))
-        self.example.setText(card.example)
-        self.translation.setText(card.translation)
-        self._set_revealed(True)
+        self._revealed = True
+        self._render()
         self.scroll.ensureWidgetVisible(self.meaning)
 
     def _grade(self, remembered):
-        if self._closed or not self._revealed or self._headword is None:
+        if self._closed or self._history_index >= 0 or not self._revealed or not self._session.headword:
             return
         try:
-            saved = self._store.grade_vocab_word(self._exam, self._headword, remembered=remembered)
+            saved = self._store.grade_vocab_word(self._exam, self._session.headword, remembered=remembered)
         except StorageError as exc:
             self._notice(str(exc))
             return
@@ -188,7 +285,7 @@ class ExamVocabularyPage(QWidget):
             self._notice("学习进度已变动，已载入当前任务。")
 
     def _extra(self):
-        if self._closed or self._store is None:
+        if self._closed or self._history_index >= 0 or self._store is None:
             return
         try:
             self._store.add_vocab_batch(self._exam)
@@ -198,8 +295,9 @@ class ExamVocabularyPage(QWidget):
         self.refresh()
 
     def _speak(self):
-        if not self._closed and self._headword:
-            self.pronunciation.speak(get_word_card(self._headword).lemma)
+        word = self._displayed_word()
+        if not self._closed and word:
+            self.pronunciation.speak(get_word_card(word).lemma)
 
     def _open_source(self):
         if self._closed or self._exam not in EXAM_WORD_SOURCES:
