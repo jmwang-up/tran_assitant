@@ -1,5 +1,6 @@
 """Original short exercises for offline language practice, with stable IDs for review."""
 from dataclasses import dataclass
+from unicodedata import normalize
 
 
 EXAMS = {
@@ -45,6 +46,11 @@ class Question:
     choices: tuple[str, ...]  # Written exercises have no choices.
     answer: str
     explanation: str
+
+
+def prompt_key(text: str) -> str:
+    """Compare prompts independently of whitespace, case and character width."""
+    return " ".join(normalize("NFKC", text).casefold().split())
 
 
 QUESTIONS = (

@@ -35,17 +35,17 @@ from translation_assistant.errors import (
 )
 
 
-class _RequestWorker(QObject):
+class RequestWorker(QObject):
     """在工作线程中执行一次服务调用，把结果或异常通过信号回传主线程。
 
     QObject 在主线程创建（线程亲和性为主线程），由 Python ``threading.Thread`` 执行
     ``run_in_thread``；信号从工作线程发出，Qt 以队列方式投递到主线程。
     """
 
-    finished = Signal(object, object)  # RequestToken, payload(结果或异常)
+    finished = Signal(object, object)  # 请求标识与结果或异常
     progress = Signal(object, str)
 
-    def __init__(self, token: RequestToken, func: Callable[[], object], progressive=None) -> None:
+    def __init__(self, token: object, func: Callable[[], object], progressive=None) -> None:
         super().__init__()
         self._token = token
         self._func = func
@@ -97,7 +97,7 @@ class TaskCoordinator(QObject):
         self._follow_up_attempt = 0
         self._follow_up_history: dict[str, list[FollowUpTurn]] = {}
         self._last_question: str = ""
-        self._workers: dict[RequestToken, _RequestWorker] = {}
+        self._workers: dict[RequestToken, RequestWorker] = {}
         self._inflight: set[RequestToken] = set()
         self._shutdown = False
         self._grammar_enabled = False
@@ -319,7 +319,7 @@ class TaskCoordinator(QObject):
             self.translation_preview.emit(token.task_id, text)
 
     def _spawn(self, token: RequestToken, func: Callable[[], object], progressive=None) -> None:
-        worker = _RequestWorker(token, func, progressive)
+        worker = RequestWorker(token, func, progressive)
         worker.finished.connect(self._on_request_finished)
         worker.progress.connect(self._on_translation_preview)
         self._workers[token] = worker

@@ -69,6 +69,7 @@ class UserSession(QObject):
         self.window.diagnostics.set_model(self._settings())
         self.coordinator.snapshot_changed.connect(self.window.diagnostics.observe)
         self.window.attach_library(HistoryPage(self.store, summary_client_factory=self.summary_client))
+        self.window.model_changing.connect(self.window.library.exam_controller.cancel)
         self.window.result_view.word_save_requested.connect(self._save_word)
         self.window.result_view.exam_coach_button.show()
         self.window.result_view.exam_coaching_requested.connect(self._ask_exam_question)
@@ -133,7 +134,7 @@ class UserSession(QObject):
         settings = self._settings()
         client, complete = self._client_builder(settings)
         if not complete:
-            raise ConfigurationError("请在模型服务中选用模型并保存后再生成总结。")
+            raise ConfigurationError("请在设置的模型服务中选用模型并保存。")
         return client, settings.model
 
     def open_settings(self) -> None:

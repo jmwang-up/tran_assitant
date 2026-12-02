@@ -11,7 +11,8 @@ from PySide6.QtWidgets import (
 )
 
 from translation_assistant.history_store import StorageError
-from translation_assistant.ui.exam_page import ExamPage
+from translation_assistant.ui.exam_controller import ExamController
+from translation_assistant.ui.exam_workspace import ExamWorkspace
 from translation_assistant.ui.summary_dialog import SummaryRangeDialog, SummaryReportDialog
 from translation_assistant.ui.learning_page import LearningPage
 from translation_assistant.validation import render_translation
@@ -112,7 +113,8 @@ class HistoryPage(QWidget):
         self.tabs.addTab(reports, "总结报告")
         self.learning_page = LearningPage(store)
         self.tabs.addTab(self.learning_page, "生词本与复习")
-        self.exam_page = ExamPage(store)
+        self.exam_page = ExamWorkspace(store)
+        self.exam_controller = ExamController(self.exam_page.generated, store, self._client_factory)
         self.tabs.addTab(self.exam_page, "考试备考")
         layout.addWidget(self.tabs, 1)
         self.entries_list.itemSelectionChanged.connect(self._show_entry)
@@ -369,6 +371,7 @@ class HistoryPage(QWidget):
     def shutdown(self) -> None:
         self._closed = True
         self.learning_page.shutdown()
+        self.exam_controller.shutdown()
         self.exam_page.shutdown()
         self.search_timer.stop()
         for dialog in self.findChildren(QDialog):

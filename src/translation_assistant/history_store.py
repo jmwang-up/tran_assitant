@@ -7,6 +7,7 @@ from contextlib import closing, contextmanager
 from dataclasses import asdict, dataclass
 from datetime import date, datetime, timedelta
 import json
+from itertools import groupby
 from pathlib import Path
 import sqlite3
 from uuid import uuid4
@@ -21,6 +22,7 @@ from translation_assistant.domain import (
     VocabularyOccurrence,
 )
 from translation_assistant.errors import TranslationAssistantError
+from translation_assistant.exam_content import Question, prompt_key
 
 
 class StorageError(TranslationAssistantError):
@@ -46,6 +48,19 @@ class StudyCard:
     usage: str
     english: str
     chinese: str
+
+
+@dataclass(frozen=True, slots=True)
+class ExamBatch:
+    id: int
+    exam: str
+    kind: str
+    questions: tuple[Question, ...]
+
+
+def _decode_exam_question(row: sqlite3.Row) -> Question:
+    return Question(row["question_id"], row["exam_id"], row["skill"], row["prompt"],
+                    tuple(json.loads(row["choices"])), row["answer"], row["explanation"])
 
 
 DAILY_REVIEW_LIMIT = 5
@@ -183,6 +198,37 @@ class HistoryStore:
                     mastered INTEGER NOT NULL CHECK (mastered IN (0, 1)),
                     PRIMARY KEY (exam_id, question_id)
                 );
+                CREATE TABLE IF NOT EXISTS exam_batches (
+                    id INTEGER PRIMARY KEY,
+                    exam_id TEXT NOT NULL,
+                    kind TEXT NOT NULL,
+                    selected INTEGER NOT NULL DEFAULT 1 CHECK (selected IN (0, 1))
+                );
+                CREATE UNIQUE INDEX IF NOT EXISTS exam_batch_selected ON exam_batches(exam_id)
+                    WHERE selected = 1;
+                CREATE INDEX IF NOT EXISTS exam_batch_history ON exam_batches(exam_id, id);
+                CREATE TABLE IF NOT EXISTS exam_practice_positions (
+                    exam_id TEXT PRIMARY KEY,
+                    mode TEXT NOT NULL CHECK (mode IN ('batch', 'wrong', 'repeat')),
+                    question_id TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS generated_questions (
+                    batch_id INTEGER NOT NULL REFERENCES exam_batches(id),
+                    position INTEGER NOT NULL,
+                    exam_id TEXT NOT NULL,
+                    question_id TEXT NOT NULL,
+                    skill TEXT NOT NULL,
+                    prompt TEXT NOT NULL,
+                    prompt_key TEXT NOT NULL,
+                    choices TEXT NOT NULL,
+                    answer TEXT NOT NULL,
+                    explanation TEXT NOT NULL,
+                    draft TEXT NOT NULL DEFAULT '',
+                    revealed INTEGER NOT NULL DEFAULT 0 CHECK (revealed IN (0, 1)),
+                    PRIMARY KEY (exam_id, question_id),
+                    UNIQUE (exam_id, prompt_key),
+                    UNIQUE (batch_id, position)
+                );
                 COMMIT;
             """)
 
@@ -220,6 +266,125 @@ class HistoryStore:
                 INSERT INTO exam_results (exam_id, question_id, mastered) VALUES (?, ?, ?)
                 ON CONFLICT(exam_id, question_id) DO UPDATE SET mastered = excluded.mastered
             """, (exam_id, question_id, int(mastered)))
+            connection.execute("""
+                UPDATE generated_questions SET draft = '', revealed = 0
+                WHERE exam_id = ? AND question_id = ?
+            """, (exam_id, question_id))
+
+    def save_exam_batch(self, exam_id: str, kind: str, questions: tuple[Question, ...]) -> ExamBatch:
+        questions = tuple(questions)
+        if not questions or not kind or any(q.exam != exam_id for q in questions):
+            raise StorageError("题组为空或与当前考试不匹配。")
+        with self._connect() as connection:
+            connection.execute("UPDATE exam_batches SET selected = 0 WHERE exam_id = ? AND selected = 1",
+                               (exam_id,))
+            batch_id = connection.execute(
+                "INSERT INTO exam_batches (exam_id, kind) VALUES (?, ?)", (exam_id, kind)).lastrowid
+            try:
+                connection.executemany("""
+                    INSERT INTO generated_questions
+                        (batch_id, position, exam_id, question_id, skill, prompt, prompt_key,
+                         choices, answer, explanation)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """, ((batch_id, position, exam_id, q.id, q.skill, q.prompt, prompt_key(q.prompt),
+                       json.dumps(q.choices, ensure_ascii=False), q.answer, q.explanation)
+                      for position, q in enumerate(questions)))
+            except sqlite3.IntegrityError:
+                raise StorageError("新题与已有题目重复，请重新生成。") from None
+            connection.execute("DELETE FROM exam_practice_positions WHERE exam_id = ?", (exam_id,))
+        return ExamBatch(batch_id, exam_id, kind, questions)
+
+    def _exam_batches(self, exam_id: str, selected_only: bool) -> tuple[ExamBatch, ...]:
+        selection = "AND b.selected = 1" if selected_only else ""
+        with self._connect() as connection:
+            rows = connection.execute(f"""
+                SELECT b.kind, q.* FROM exam_batches b JOIN generated_questions q ON q.batch_id = b.id
+                WHERE b.exam_id = ? {selection} ORDER BY b.id DESC, q.position
+            """, (exam_id,))
+            return tuple(ExamBatch(batch_id, exam_id, kind, tuple(map(_decode_exam_question, questions)))
+                         for (batch_id, kind), questions in
+                         groupby(rows, key=lambda row: (row["batch_id"], row["kind"])))
+
+    def list_exam_batches(self, exam_id: str) -> tuple[ExamBatch, ...]:
+        return self._exam_batches(exam_id, selected_only=False)
+
+    def list_exam_batch_summaries(self, exam_id: str) -> tuple[tuple[int, str, int], ...]:
+        """Load picker labels without reading the text of earlier questions and answers."""
+        with self._connect() as connection:
+            rows = connection.execute("""
+                SELECT b.id, b.kind,
+                       (SELECT count(*) FROM generated_questions q WHERE q.batch_id = b.id) AS size
+                FROM exam_batches b WHERE b.exam_id = ? ORDER BY b.id DESC
+            """, (exam_id,))
+            return tuple((row["id"], row["kind"], row["size"]) for row in rows)
+
+    def latest_exam_batch(self, exam_id: str) -> ExamBatch | None:
+        """Resume the user's selected set (the most recent generation by default)."""
+        batches = self._exam_batches(exam_id, selected_only=True)
+        return batches[0] if batches else None
+
+    def select_exam_batch(self, exam_id: str, batch_id: int) -> None:
+        with self._connect() as connection:
+            connection.execute("UPDATE exam_batches SET selected = 0 WHERE exam_id = ? AND selected = 1",
+                               (exam_id,))
+            changed = connection.execute("UPDATE exam_batches SET selected = 1 WHERE exam_id = ? AND id = ?",
+                                         (exam_id, batch_id)).rowcount
+            if not changed:
+                raise StorageError("当前考试找不到这组练习。")
+            connection.execute("DELETE FROM exam_practice_positions WHERE exam_id = ?", (exam_id,))
+
+    def get_exam_practice_position(self, exam_id: str) -> tuple[str, str]:
+        with self._connect() as connection:
+            row = connection.execute("""
+                SELECT mode, question_id FROM exam_practice_positions WHERE exam_id = ?
+            """, (exam_id,)).fetchone()
+            return (row["mode"], row["question_id"]) if row else ("batch", "")
+
+    def set_exam_practice_position(self, exam_id: str, mode: str, question_id: str) -> None:
+        with self._connect() as connection:
+            connection.execute("""
+                INSERT INTO exam_practice_positions (exam_id, mode, question_id) VALUES (?, ?, ?)
+                ON CONFLICT(exam_id) DO UPDATE SET mode = excluded.mode, question_id = excluded.question_id
+            """, (exam_id, mode, question_id))
+
+    def wrong_exam_questions(self, exam_id: str) -> tuple[Question, ...]:
+        with self._connect() as connection:
+            rows = connection.execute("""
+                SELECT q.* FROM generated_questions q JOIN exam_results r USING (exam_id, question_id)
+                WHERE q.exam_id = ? AND r.mastered = 0 ORDER BY q.batch_id DESC, q.position
+            """, (exam_id,))
+            return tuple(map(_decode_exam_question, rows))
+
+    def exam_question_kind(self, exam_id: str, question_id: str) -> str | None:
+        with self._connect() as connection:
+            row = connection.execute("""
+                SELECT b.kind FROM exam_batches b JOIN generated_questions q ON q.batch_id = b.id
+                WHERE q.exam_id = ? AND q.question_id = ?
+            """, (exam_id, question_id)).fetchone()
+            return row["kind"] if row else None
+
+    def recent_exam_prompts(self, exam_id: str, limit: int = 20) -> tuple[str, ...]:
+        with self._connect() as connection:
+            rows = connection.execute("""
+                SELECT prompt FROM generated_questions WHERE exam_id = ?
+                ORDER BY batch_id DESC, position LIMIT ?
+            """, (exam_id, max(limit, 0)))
+            return tuple(row["prompt"] for row in rows)
+
+    def exam_draft(self, exam_id: str, question_id: str) -> tuple[str, bool]:
+        with self._connect() as connection:
+            row = connection.execute("""
+                SELECT draft, revealed FROM generated_questions WHERE exam_id = ? AND question_id = ?
+            """, (exam_id, question_id)).fetchone()
+            return (row["draft"], bool(row["revealed"])) if row else ("", False)
+
+    def save_exam_draft(self, exam_id: str, question_id: str, response: str, revealed: bool = False) -> None:
+        with self._connect() as connection:
+            changed = connection.execute("""
+                UPDATE generated_questions SET draft = ?, revealed = ? WHERE exam_id = ? AND question_id = ?
+            """, (response, int(revealed), exam_id, question_id)).rowcount
+            if not changed:
+                raise StorageError("找不到需要保存作答草稿的题目。")
 
     def save_translation(self, result: TranslationResult, *, created_at: datetime | None = None) -> None:
         created_at = created_at or datetime.now().astimezone()
