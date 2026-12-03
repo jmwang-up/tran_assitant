@@ -36,7 +36,7 @@ def rule_pronunciations(words, voice, executable, data_root):
     if data_root:
         command.append(f"--path={data_root}")
     # A blank line makes each flashcard an independent utterance.
-    entries = "\n\n".join(get_word_card(word).lemma for word in words)
+    entries = "\n\n".join(get_word_card(word).lemma for word in words) + "\n"
     result = subprocess.run(command, input=entries, text=True, encoding="utf-8",
                             check=True, capture_output=True)
     values = [line.strip() for line in result.stdout.splitlines() if line.strip()]

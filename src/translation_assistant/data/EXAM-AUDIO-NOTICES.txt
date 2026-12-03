@@ -1,0 +1,19 @@
+Offline English exam-word audio
+
+exam-audio-en_GB.zip and exam-audio-en_US.zip contain project-generated
+audio for the bundled exam word cards. Each archive contains the selected
+region's synthetic reading of each displayed headword, encoded as a mono
+22.05 kHz MP3. A word with more than one pronunciation has one sample per
+region. The two rendering voices are eSpeak NG's en-gb and en-us.
+
+Build tools used to generate these files:
+  eSpeak NG 1.51 (GNU GPL v3 or later)
+    https://github.com/espeak-ng/espeak-ng/tree/1.51
+  LAME 3.100 MP3 encoder (GNU LGPL)
+    https://lame.sourceforge.io/
+
+The archives contain the resulting sound files. The synth and encoder
+executables are build-time tools. Rebuilding from the installed exam decks
+is documented in docs/exam-vocabulary.md and tools/build_exam_word_audio.py
+in the corresponding source tree:
+  https://github.com/jmwang-up/tran_assitant

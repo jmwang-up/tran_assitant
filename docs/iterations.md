@@ -358,3 +358,27 @@ Windows 11 x64 对相同的 126 文件快照执行 `python -I -B -u -X utf8 .bui
 **Windows 解压实测**　从 ZIP 解压运行，核对登录窗口、主窗口图标与正常退出。用未配置模型的临时账号学习 lecture、schedule，展开释义、前后回看并重启，英美音标均跟随屏幕上的词，回看前后学习进度一致。另一临时账号使用本机模拟模型服务，让总结请求保持等待。在真实窗口最小化报告、恢复进度、点「后台运行」，然后回到主窗口完成一次流式翻译。核对新译文先于报告入库，整个过程仅发出一次总结请求、保存一份报告，后台完成时没有弹窗。此项验证使用模拟服务，未调用付费模型。
 
 **交付**　Windows 下载目录 `C:\Users\jiami\Downloads\translation_assistant-windows-x64-0.5.2.zip` 及项目 `dist/` 的版本包、通用包均已生成。对三个副本执行 SHA-256、校验文件和 ZIP CRC 复核，结果一致。ZIP 共 224 项，58,734,180 字节，SHA-256 为 `d4ba837c60cfb78b4b4a65ff41f93bd6688e7b49f3e14c43a7768d247cbe3159`。
+
+## 第十九轮 · 考试词卡英式与美式朗读 0.5.3
+
+**需求与时间**　2026-12-03。词卡已有两套音标，原来的单个「朗读」按钮优先使用美式系统语音，无法分别试听，也看不出用的是哪种口音。[执行计划](superpowers/plans/2026-12-03-vocabulary-accent-playback.md) · [验收场景](acceptance.md#053-英式美式分别朗读)
+
+**操作与改动**
+
+- 单词下方分别显示「英式朗读」和「美式朗读」，各自紧邻对应音标。新词、到期复习和已学词回看均朗读当前显示的单词。单词和学习阶段共用标题行，小窗口在出现发音提示后仍可直接点击另一种口音。
+- 英式请求匹配 `en_GB`，美式请求匹配 `en_US`。选中后再核对系统引擎实际返回的地区与语音。界面显示本次口音与语音名称；电脑缺少对应地区语音时，改用该地区的内置离线词音，并标明「内置发音」。
+- 切换口音、翻词、离开背词页或退出账号会停止原有播放。两种口音均随词卡离线提供，试听沿用原有学习位置和评分。
+
+**已知限制**　内置发音使用语音合成，音色可能比系统语音机械。每个词每种口音提供一种示范读法，部分同形词还有其他读音。实际出声需要可用的音频输出设备。句子朗读和译文页关键词朗读继续使用系统英语语音。
+
+**词音校验**　两个随包音频库各含 10,821 个 MP3。用 libmpg123 独立解码全部 21,642 段，均得到非静音 PCM。按两种口音单独合成并重新编码 `I`、`lecture`、`schedule`、`water`、`résumé` 等样词，与发布音频逐字节比对一致。英式库 21,389,130 字节，SHA-256 为 `8dbc937431699742eca3641260e9ce918de1291a69ba6f6777d7f08d600717dd`；美式库 22,004,038 字节，SHA-256 为 `3606879040103373d4d88618b7067ed7189e9b0dd7977f1f304cef47d8e16d91`。校对时发现旧音标生成工具会截断批次最后一个词的词尾。修正输入终止符后重建音标表，仅修正了 `x-ray` 的英式和 `yoghurt` 的美式。[生成工具、来源及复现命令](exam-vocabulary.md)
+
+**专项测试**　执行 `QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q tests/test_exam_vocab_workflow.py tests/test_exam_vocabulary_page.py tests/test_exam_vocab_browse.py tests/test_pronunciation_accents.py tests/test_reading_tools.py --tb=short`，27 项通过；另运行 `tests/test_exam_word_audio.py tests/test_exam_pronunciations.py`，7 项通过。在 720 × 480 主窗口逐一打开七个考试方向，验证显示口音提示后两个按钮仍可触及、展开释义时可对照音标，长读法可在卡片内折行。
+
+**两平台回归**　Linux 运行 `QT_QPA_PLATFORM=offscreen XDG_CONFIG_HOME=/tmp/tran053-final .venv/bin/python -m pytest -q -p no:cacheprovider --tb=short`，685 项通过，2 项 Windows 专属用例跳过，耗时 63.96 秒。Windows 11 x64 对与工作树一致的 140 文件快照运行 `python -I -B -u -X utf8 .build/validate_windows.py <快照目录>`，685 项通过，2 项非 Windows 分支跳过，耗时 76.85 秒。
+
+**原生 Windows 播放**　测试机的 Qt SAPI 枚举到美式 Microsoft Zira Desktop，未检出英式系统语音。通过真实 Qt 后端朗读 `schedule`，美式匹配 `en_US` 的引擎与音色，语音状态从 Speaking 回到 Ready；英式使用内置发音，播放至 EndOfMedia。另直接播放 `lecture` 的两段内置音频，均达到 EndOfMedia。
+
+**Windows 解压实测**　使用 PyInstaller 的 `packaging/windows.spec` 完成构建，通过 `packaging/create_portable_zip.py` 归档。把 ZIP 解压到新的临时目录，用示例账号在未配置模型的情况下打开背词页。在新词及已学词回看中实际点击英式、美式朗读，界面分别显示「英式朗读 · 内置发音」和「美式朗读 · 系统语音 Microsoft Zira Desktop」。Windows Core Audio 按程序进程监测输出，在两种口音下都测到声音信号。朗读和回看没有额外计入一次学习。
+
+**交付**　`C:\Users\jiami\Downloads\translation_assistant-windows-x64-0.5.3.zip` 和项目 `dist/` 下的版本包、通用包共三个副本。使用 `.build/dial053_check_delivery.py` 逐一校验 ZIP CRC、SHA-256、随包资源和源文件快照。ZIP 共 227 项，88,492,977 字节，SHA-256 为 `bc74c7d07af785acb5ddc0d3199cc0e0f1212a7b9563c53b80a781302cb4eb28`。

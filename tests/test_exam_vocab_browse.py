@@ -40,15 +40,17 @@ def test_browse_both_directions_without_changing_live_card_or_records(offline_de
     path = accounts.profile_dir(user) / "history.sqlite3"
     before = snapshot(path)
     spoken = []
-    monkeypatch.setattr(page.pronunciation, "speak", spoken.append)
+    monkeypatch.setattr(page.pronunciation, "speak",
+                        lambda word, *, locale_name: spoken.append((word, locale_name)))
     qtbot.mouseClick(page.previous_button, Qt.LeftButton)
     assert page.word_label.text() == second
     card = get_word_card(second)
     assert page.answer.isVisible() and card.meaning in page.meaning.text()
     assert page.example.text() == card.example and page.translation.text() == card.translation
     assert not available(page.familiar_button) and not available(page.unfamiliar_button)
-    qtbot.mouseClick(page.speak_button, Qt.LeftButton)
-    assert spoken == [second]
+    qtbot.mouseClick(page.us_speak_button, Qt.LeftButton)
+    qtbot.mouseClick(page.uk_speak_button, Qt.LeftButton)
+    assert spoken == [(second, "en_US"), (second, "en_GB")]
     qtbot.mouseClick(page.previous_button, Qt.LeftButton)
     assert page.word_label.text() == first and not available(page.previous_button)
     page.refresh()

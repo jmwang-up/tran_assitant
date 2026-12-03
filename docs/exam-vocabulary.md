@@ -62,3 +62,23 @@ python tools/build_exam_vocabulary.py ecdict.csv .build/cet-4-allowed.txt .build
 ```sh
 PYTHONPATH=src python tools/build_exam_pronunciations.py en_UK.txt en_US.txt src/translation_assistant/data/exam-pronunciations.tsv
 ```
+
+## 离线英美朗读（0.5.3）
+
+每个考试词形都配有英式、美式各一段离线合成音频。词卡优先使用与所选地区匹配的系统英语语音，缺少该口音时播放相应的内置 MP3，并显示语音来源。内置音频使用 eSpeak NG 1.51 的 `en-gb` 和 `en-us` 两个口音，听感带有合成音色。每个口音提供该词的一种读法，多音词按单独读出时的发音播放。[内置资源说明](../src/translation_assistant/data/EXAM-AUDIO-NOTICES.txt)
+
+重建时使用当前 10,821 个不同词形的显示拼写和大小写。构建机使用 Ubuntu 的 eSpeak NG `1.51+dfsg-12build1` 和 LAME `3.100-6build1`。脚本将完整词形作为单独的命令行参数传给合成器，按每分钟 165 词、无句末停顿合成，再编码为 22.05 kHz、24 kbit/s 的单声道 MP3。每个词单独合成。两个 ZIP 按词形排序，成员时间戳固定。[重建脚本](../tools/build_exam_word_audio.py) · [eSpeak NG 1.51](https://github.com/espeak-ng/espeak-ng/tree/1.51) · [LAME 编码器](https://lame.sourceforge.io/about.php)
+
+```sh
+PYTHONPATH=src python tools/build_exam_word_audio.py src/translation_assistant/data
+```
+
+可用独立命令检查某个发布音频是否读全了单词。以下例子在相同版本的构建工具下应逐字节相等；把 `schedule` 换成 `lecture` 或 `I` 也可核对，ZIP 中单字母 `I` 的键为 `i.mp3`。英式替换成美式时，同时改用 `en-us` 和 `en_US`。
+
+```sh
+espeak-ng -v en-gb -b 1 -s 165 -z --stdout -- schedule |
+  lame --silent --noreplaygain -m m -b 24 --resample 22.05 -t - - > schedule.mp3
+unzip -p src/translation_assistant/data/exam-audio-en_GB.zip schedule.mp3 | cmp - schedule.mp3
+```
+
+发布前逐项读取两个 ZIP 的 21,642 个成员，核对词形、CRC 和 MP3 帧头。另外将 I、a、am、us、lecture、schedule、water、résumé、x-ray、yoghurt 和 CD-ROM 的两套音频与独立命令生成的结果逐字节比较。此次校验还发现 0.5.2 批量生成音标时，eSpeak 1.51 会截掉标准输入末行未换行的末尾字母。已补上行末换行并重新生成数据，实际变化为 x-ray 的英式尾音和 yoghurt 的美式尾音两处。

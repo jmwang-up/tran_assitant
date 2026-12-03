@@ -65,19 +65,25 @@ class ExamVocabularyPage(QWidget):
         content = QVBoxLayout(self.card)
         content.setContentsMargins(0, 0, 0, 0)
         content.setSpacing(10)
-        self.stage = text_label("", "reading-stage-title")
-        content.addWidget(self.stage)
-        word_row = QHBoxLayout()
+        title_row = QHBoxLayout()
         self.word_label = text_label("", "brand-title")
         self.word_label.setAccessibleName("当前单词")
-        word_row.addWidget(self.word_label, 1)
-        self.speak_button = QPushButton("朗读")
-        self.speak_button.setAccessibleName("朗读当前英语单词")
-        self.speak_button.clicked.connect(self._speak)
-        word_row.addWidget(self.speak_button)
-        content.addLayout(word_row)
-        self.ipa_label = text_label()
-        content.addWidget(self.ipa_label)
+        self.stage = text_label("", "reading-stage-title")
+        title_row.addWidget(self.word_label, 1)
+        title_row.addWidget(self.stage)
+        content.addLayout(title_row)
+        pronunciation_row = QHBoxLayout()
+        self.uk_speak_button = QPushButton("英式朗读")
+        self.uk_ipa_label = text_label()
+        self.us_speak_button = QPushButton("美式朗读")
+        self.us_ipa_label = text_label()
+        self.uk_speak_button.clicked.connect(lambda: self._speak("en_GB"))
+        self.us_speak_button.clicked.connect(lambda: self._speak("en_US"))
+        pronunciation_row.addWidget(self.uk_speak_button)
+        pronunciation_row.addWidget(self.uk_ipa_label, 1)
+        pronunciation_row.addWidget(self.us_speak_button)
+        pronunciation_row.addWidget(self.us_ipa_label, 1)
+        content.addLayout(pronunciation_row)
         self.answer = QWidget()
         details = QVBoxLayout(self.answer)
         details.setContentsMargins(0, 0, 0, 0)
@@ -244,7 +250,8 @@ class ExamVocabularyPage(QWidget):
         card = get_word_card(word)
         self.word_label.setText(card.lemma)
         uk, us = get_exam_ipa(word)
-        self.ipa_label.setText(f"英式 {uk or '暂无音标'}　　美式 {us or '暂无音标'}")
+        self.uk_ipa_label.setText(uk or "暂无音标")
+        self.us_ipa_label.setText(us or "暂无音标")
         if browsing:
             self.history_combo.setCurrentIndex(self._history_index)
             self.stage.setText("已学词回看")
@@ -304,10 +311,10 @@ class ExamVocabularyPage(QWidget):
             return
         self.refresh()
 
-    def _speak(self):
+    def _speak(self, locale_name):
         word = self._displayed_word()
         if not self._closed and word:
-            self.pronunciation.speak(get_word_card(word).lemma)
+            self.pronunciation.speak(get_word_card(word).lemma, locale_name=locale_name)
 
     def _open_source(self):
         if self._closed or self._exam not in EXAM_WORD_SOURCES:

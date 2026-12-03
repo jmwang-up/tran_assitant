@@ -95,7 +95,7 @@ def test_learn_ten_more_from_completed_daily_set(offline_desktop, qtbot):
             qtbot.mouseClick(page.reveal_button, Qt.LeftButton)
             qtbot.mouseClick(page.familiar_button, Qt.LeftButton)
         assert page.empty.isVisible() and page.extra_button.isVisible()
-        assert not page.ipa_label.isVisible()
+        assert not page.uk_ipa_label.isVisible() and not page.us_ipa_label.isVisible()
         session = desktop.session.store.vocabulary_session("cet4")
         assert session.learned == round_number * 10 and session.new_left == 0
         if round_number == 1:
@@ -113,11 +113,13 @@ def test_offline_phonetics_follow_the_word_on_both_sides_and_in_history(offline_
     QApplication.processEvents()
 
     def check_phonetics():
-        assert page.ipa_label.isVisible()
-        uk, us = get_exam_ipa(page.word_label.text())
+        assert page.uk_ipa_label.isVisible() and page.us_ipa_label.isVisible()
+        uk, us = page.uk_ipa_label.text(), page.us_ipa_label.text()
+        assert (uk, us) == get_exam_ipa(page.word_label.text())
         assert uk.startswith("/") and us.startswith("/")
-        assert page.ipa_label.text() == f"英式 {uk}　　美式 {us}"
-        return page.ipa_label.text()
+        assert page.uk_speak_button.text() == "英式朗读"
+        assert page.us_speak_button.text() == "美式朗读"
+        return uk, us
 
     assert page.word_label.text() == "lecture" and page.answer.isHidden()
     first = check_phonetics()
@@ -129,7 +131,8 @@ def test_offline_phonetics_follow_the_word_on_both_sides_and_in_history(offline_
     def visible_in_card(label):
         return viewport.rect().contains(label.mapTo(viewport, label.rect().center()))
 
-    qtbot.waitUntil(lambda: visible_in_card(page.meaning) and visible_in_card(page.ipa_label), timeout=1500)
+    qtbot.waitUntil(lambda: all(visible_in_card(widget) for widget in
+                                (page.meaning, page.uk_ipa_label, page.us_ipa_label)), timeout=1500)
     qtbot.mouseClick(page.familiar_button, Qt.LeftButton)
     assert page.word_label.text() == "schedule" and page.answer.isHidden()
     second = check_phonetics()
@@ -138,3 +141,18 @@ def test_offline_phonetics_follow_the_word_on_both_sides_and_in_history(offline_
     assert page.meaning.isVisible() and check_phonetics() == first
     qtbot.mouseClick(page.resume_button, Qt.LeftButton)
     assert page.answer.isHidden() and check_phonetics() == second
+
+
+def test_voice_feedback_leaves_both_accents_in_reach_in_small_window(offline_desktop, qtbot):
+    desktop, accounts = offline_desktop
+    desktop.open_user(accounts.register("Learner", "example-password"))
+    window = desktop.session.window
+    window.resize(720, 480)
+    page = open_word_page(window, qtbot)
+    QApplication.processEvents()
+    page.pronunciation.message.emit("美式朗读 · 系统语音 Microsoft Zira Desktop")
+    QApplication.processEvents()
+    viewport = page.scroll.viewport()
+    assert page.notice.isVisible()
+    for button in (page.uk_speak_button, page.us_speak_button):
+        assert viewport.rect().contains(button.mapTo(viewport, button.rect().center()))

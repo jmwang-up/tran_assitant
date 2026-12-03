@@ -142,6 +142,12 @@ def test_unavailable_speech_and_recovery(qtbot, monkeypatch):
         errorOccurred = Signal(object, str)
         stateChanged = Signal(object)
 
+        class State:
+            Error = 1
+
+        def state(self):
+            return 0
+
         def __init__(self):
             super().__init__()
             self.calls = []
@@ -156,20 +162,22 @@ def test_unavailable_speech_and_recovery(qtbot, monkeypatch):
             self.calls.append(text)
 
     speech = Pronunciation()
-    monkeypatch.setattr(pronunciation, "_english_engine", lambda parent: None)
+    monkeypatch.setattr(pronunciation, "_english_engine", lambda parent, locale_name: None)
     with qtbot.waitSignal(speech.message) as failed:
         speech.speak(EN)
     assert "英语语音" in failed.args[0]
     voice = Voice()
-    monkeypatch.setattr(pronunciation, "_english_engine", lambda parent: voice)
+    monkeypatch.setattr(pronunciation, "_english_engine", lambda parent, locale_name: voice)
     speech.speak(EN, True)
     speech.speak("useful")
-    speech.stop()
-    assert voice.calls == ["stop", -0.4, EN, "stop", 0.0, "useful", "stop"]
     with qtbot.waitSignal(speech.message) as failed:
         voice.errorOccurred.emit(1, "private backend details")
     assert "朗读失败" in failed.args[0]
     assert "private" not in failed.args[0]
+    speech.stop()
+    assert voice.calls == [-0.4, EN, "stop", 0.0, "useful", "stop"]
+    with qtbot.assertNotEmitted(speech.message):
+        voice.errorOccurred.emit(1, "late error from stopped word")
 
 
 def test_optional_links_require_actual_bilingual_fragments():

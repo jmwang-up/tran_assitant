@@ -21,3 +21,8 @@ def test_dialect_examples_polyphones_and_lookup():
     assert get_exam_ipa(" America ") == get_exam_ipa("america")
     assert all(get_exam_ipa("résumé"))
     assert get_exam_ipa("unknown-word-for-testing") == ("", "")
+
+
+def test_last_rule_generated_words_keep_their_final_sounds():
+    assert get_exam_ipa("x-ray")[0] == "/ˈɛksɹˈeɪ/"
+    assert get_exam_ipa("yoghurt")[1] == "/jˈoʊɡɚt/"

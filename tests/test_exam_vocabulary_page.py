@@ -76,9 +76,11 @@ def test_exam_change_same_headword_hides_answer_and_switches_source(qtbot, monke
     view = vocab.ExamVocabularyPage(store)
     qtbot.addWidget(view)
     monkeypatch.setattr(vocab.QDesktopServices, "openUrl", lambda url: opened.append(url.toString()) or True)
-    monkeypatch.setattr(view.pronunciation, "speak", spoken.append)
-    view.speak_button.click()
-    assert spoken == [store.words[0]]
+    monkeypatch.setattr(view.pronunciation, "speak",
+                        lambda word, *, locale_name: spoken.append((word, locale_name)))
+    view.uk_speak_button.click()
+    view.us_speak_button.click()
+    assert spoken == [(store.words[0], "en_GB"), (store.words[0], "en_US")]
     view.reveal_button.click()
     view.exam_combo.setCurrentIndex(view.exam_combo.findData("ielts_general"))
     assert store.target == "ielts_general" and view.answer.isHidden()
@@ -87,9 +89,10 @@ def test_exam_change_same_headword_hides_answer_and_switches_source(qtbot, monke
     view.source_button.click()
     assert opened == [EXAM_WORD_SOURCES["ielts_general"][1]]
     view.shutdown()
-    view.speak_button.click()
+    view.uk_speak_button.click()
+    view.us_speak_button.click()
     view.source_button.click()
-    assert len(spoken) == len(opened) == 1
+    assert len(spoken) == 2 and len(opened) == 1
 
 
 def test_storage_failure_keeps_current_card_for_retry(qtbot):
