@@ -151,10 +151,15 @@ class _SummaryWorker:
 
 class SummaryReportDialog(QDialog):
     report_saved = Signal(object)
+    report_failed = Signal()
 
     def __init__(self, parent: QWidget | None = None, *, store=None, client=None,
-                 model_name: str = "", entries=(), start=None, end=None, report=None) -> None:
+                 model_name: str = "", entries=(), start=None, end=None, report=None,
+                 backgroundable: bool = False) -> None:
         super().__init__(parent)
+        self._backgroundable = backgroundable
+        if backgroundable:
+            self.setWindowFlag(Qt.WindowMinimizeButtonHint)
         self._store, self._model_name = store, model_name
         self._entries, self._start, self._end = tuple(entries), start, end
         self._closed = False
@@ -187,7 +192,7 @@ class SummaryReportDialog(QDialog):
         self.copy_button.clicked.connect(lambda: QApplication.clipboard().setText(self.report_text.toPlainText()))
         self.stop_button = QPushButton("停止生成")
         self.stop_button.clicked.connect(self._stop)
-        self.close_button = QPushButton("关闭")
+        self.close_button = QPushButton("后台运行" if backgroundable else "关闭")
         self.close_button.clicked.connect(self.reject)
         actions.addWidget(self.copy_button)
         actions.addStretch(1)
@@ -228,14 +233,18 @@ class SummaryReportDialog(QDialog):
         self.status_label.setText(f"{self._stage} · {seconds:.1f} 秒")
 
     def _complete(self, result) -> None:
+        if self.worker_finished:
+            return
         self.worker_finished = True
         self._timer.stop()
         if self._closed or self._worker.cancelled.is_set():
             return
         self.progress_bar.hide()
         self.stop_button.hide()
+        self.close_button.setText("关闭")
         if isinstance(result, Exception):
             self.status_label.setText("已停止生成。" if isinstance(result, SummaryCancelled) else f"总结失败：{result}")
+            self.report_failed.emit()
             return
         self.report_text.setPlainText(result)
         self.copy_button.setEnabled(True)
@@ -245,6 +254,7 @@ class SummaryReportDialog(QDialog):
             )
         except StorageError as exc:
             self.status_label.setText(f"报告已生成，但未能保存：{exc}。可先复制报告。")
+            self.report_failed.emit()
             return
         self.status_label.setText(f"报告已保存 · {self._start} 至 {self._end} · {len(self._entries)} 条记录")
         self.report_saved.emit(report)
@@ -255,7 +265,16 @@ class SummaryReportDialog(QDialog):
         self._timer.stop()
         self.progress_bar.hide()
         self.stop_button.hide()
+        self.close_button.setText("关闭")
         self.status_label.setText("已停止生成，不会保存迟到结果。已发出的模型请求可能仍在服务端完成。")
+        if self._backgroundable:
+            self.reject()
+
+    def reject(self) -> None:
+        if self._backgroundable and not self.worker_finished and not self._worker.cancelled.is_set():
+            self.hide()
+        else:
+            super().reject()
 
     def done(self, result: int) -> None:
         self._closed = True

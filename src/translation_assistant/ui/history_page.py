@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from datetime import date
 
-from PySide6.QtCore import QDate, QTimer, Qt
+from PySide6.QtCore import QDate, QTimer, Qt, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QCheckBox, QComboBox, QDateEdit, QDialog, QHBoxLayout, QLabel, QLineEdit,
     QListWidget, QListWidgetItem, QMessageBox, QPlainTextEdit, QPushButton,
@@ -45,10 +45,13 @@ def _entry_text(entry) -> str:
 
 
 class HistoryPage(QWidget):
+    summary_notice = Signal(str)
+
     def __init__(self, store=None, parent: QWidget | None = None, *, summary_client_factory=None) -> None:
         super().__init__(parent)
         self._store = store
         self._client_factory = summary_client_factory
+        self._summary_dialog: SummaryReportDialog | None = None
         self._entries = {}
         self._reports = {}
         self._closed = False
@@ -240,9 +243,7 @@ class HistoryPage(QWidget):
                 item.setSelected(True)
         self.reports_list.clear()
         for report in reports:
-            item = QListWidgetItem(f"{report.start} 至 {report.end} · {len(report.entry_ids)} 条\n生成于 {report.created_at:%m-%d %H:%M}")
-            item.setData(Qt.UserRole, report.id)
-            self.reports_list.addItem(item)
+            self.reports_list.addItem(self._report_item(report))
         self._show_entry()
         previous_index = self.sentence_combo.findData(selected_sentence)
         if previous_index >= 0:
@@ -251,6 +252,12 @@ class HistoryPage(QWidget):
         self.count_label.setText(f"当前条件下有 {len(entries)} 条翻译" if records_tab else f"已保存 {len(reports)} 份总结报告")
         self.status_label.setText("没有匹配的记录，可以调整日期或搜索条件。" if records_tab and not entries else "")
         self._update_buttons()
+
+    @staticmethod
+    def _report_item(report):
+        item = QListWidgetItem(f"{report.start} 至 {report.end} · {len(report.entry_ids)} 条\n生成于 {report.created_at:%m-%d %H:%M}")
+        item.setData(Qt.UserRole, report.id)
+        return item
 
     def _show_entry(self) -> None:
         selected = self.entries_list.selectedItems()
@@ -333,6 +340,11 @@ class HistoryPage(QWidget):
     def _summarize(self) -> None:
         if self._closed or self._client_factory is None:
             return
+        if self._summary_dialog is not None:
+            self._summary_dialog.showNormal()
+            self._summary_dialog.raise_()
+            self._summary_dialog.activateWindow()
+            return
         try:
             client, model_name = self._client_factory()
         except Exception as exc:
@@ -349,12 +361,39 @@ class HistoryPage(QWidget):
         finally:
             confirmation.deleteLater()
         dialog = SummaryReportDialog(self, store=self._store, client=client, model_name=model_name,
-                                      entries=entries, start=start, end=end)
-        dialog.report_saved.connect(lambda _report: self.refresh())
-        try:
-            dialog.exec()
-        finally:
-            dialog.deleteLater()
+                                     entries=entries, start=start, end=end, backgroundable=True)
+        self._summary_dialog = dialog
+        self.summary_button.setText("查看总结进度")
+        dialog.report_saved.connect(self._summary_saved)
+        dialog.report_failed.connect(self._summary_failed)
+        dialog.finished.connect(self._summary_closed)
+        dialog.finished.connect(dialog.deleteLater)
+        dialog.show()
+
+    def _summary_saved(self, report) -> None:
+        dialog = self._summary_dialog
+        if self._closed or dialog is None:
+            return
+        self._summary_dialog = None
+        self.summary_button.setText("智能总结")
+        self._reports[report.id] = report
+        self.reports_list.insertItem(0, self._report_item(report))
+        if self.tabs.currentIndex() == 1:
+            self.count_label.setText(f"已保存 {len(self._reports)} 份总结报告")
+            self._update_buttons()
+        self.summary_notice.emit("智能总结已保存，可在「历史与学习 → 总结报告」查看。")
+        if dialog.isMinimized() or not dialog.isVisible():
+            dialog.accept()
+
+    def _summary_failed(self) -> None:
+        if not self._closed:
+            self.summary_button.setText("查看总结结果")
+            self.summary_notice.emit("总结未能保存，请在「历史与学习」查看总结结果。")
+
+    def _summary_closed(self) -> None:
+        if self.sender() is self._summary_dialog:
+            self._summary_dialog = None
+            self.summary_button.setText("智能总结")
 
     def _open_report(self, *_args) -> None:
         if self._closed:
@@ -378,6 +417,8 @@ class HistoryPage(QWidget):
         self.exam_page.shutdown()
         self.vocab_page.shutdown()
         self.search_timer.stop()
+        if self._summary_dialog is not None:
+            self._summary_dialog.done(QDialog.Rejected)
         for dialog in self.findChildren(QDialog):
             if dialog.isVisible():
                 dialog.reject()

@@ -1,11 +1,12 @@
 """Recall and review static vocabulary cards for the selected exam."""
 from __future__ import annotations
 
-from PySide6.QtCore import QSignalBlocker, Qt, QUrl
+from PySide6.QtCore import QSignalBlocker, Qt, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QComboBox, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
 from translation_assistant.exam_content import EXAMS
+from translation_assistant.exam_pronunciations import get_exam_ipa
 from translation_assistant.exam_vocabulary import get_word_card
 from translation_assistant.exam_wordlists import EXAM_WORD_SOURCES
 from translation_assistant.history_store import StorageError
@@ -75,6 +76,8 @@ class ExamVocabularyPage(QWidget):
         self.speak_button.clicked.connect(self._speak)
         word_row.addWidget(self.speak_button)
         content.addLayout(word_row)
+        self.ipa_label = text_label()
+        content.addWidget(self.ipa_label)
         self.answer = QWidget()
         details = QVBoxLayout(self.answer)
         details.setContentsMargins(0, 0, 0, 0)
@@ -240,6 +243,8 @@ class ExamVocabularyPage(QWidget):
             return
         card = get_word_card(word)
         self.word_label.setText(card.lemma)
+        uk, us = get_exam_ipa(word)
+        self.ipa_label.setText(f"英式 {uk or '暂无音标'}　　美式 {us or '暂无音标'}")
         if browsing:
             self.history_combo.setCurrentIndex(self._history_index)
             self.stage.setText("已学词回看")
@@ -270,7 +275,12 @@ class ExamVocabularyPage(QWidget):
             return
         self._revealed = True
         self._render()
-        self.scroll.ensureWidgetVisible(self.meaning)
+        # The scroll area updates its range after the answer layout becomes visible.
+        QTimer.singleShot(0, self, self._scroll_to_meaning)
+
+    def _scroll_to_meaning(self):
+        if self._revealed and self._history_index < 0 and self.answer.isVisible():
+            self.scroll.ensureWidgetVisible(self.meaning, 0, 6)
 
     def _grade(self, remembered):
         if self._closed or self._history_index >= 0 or not self._revealed or not self._session.headword:

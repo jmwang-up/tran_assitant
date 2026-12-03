@@ -277,10 +277,14 @@ class MainWindow(QMainWindow):
 
     def attach_library(self, page) -> None:
         self.library = page
+        page.summary_notice.connect(self._show_summary_notice)
         self.work_pages.addWidget(page)
         self.library_button.show()
         self.exam_button.show()
         self.vocab_button.show()
+
+    def _show_summary_notice(self, message: str) -> None:
+        self.statusBar().showMessage(message, 8000)
 
     def _open_vocab(self) -> None:
         self.library.tabs.setCurrentWidget(self.library.vocab_page)

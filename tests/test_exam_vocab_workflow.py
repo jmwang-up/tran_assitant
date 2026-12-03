@@ -1,8 +1,10 @@
 """Exercise offline exam word practice through the normal signed-in desktop window."""
 import pytest
 from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QApplication
 
 from translation_assistant.accounts import AccountStore
+from translation_assistant.exam_pronunciations import get_exam_ipa
 from translation_assistant.user_session import DesktopController
 
 
@@ -93,8 +95,46 @@ def test_learn_ten_more_from_completed_daily_set(offline_desktop, qtbot):
             qtbot.mouseClick(page.reveal_button, Qt.LeftButton)
             qtbot.mouseClick(page.familiar_button, Qt.LeftButton)
         assert page.empty.isVisible() and page.extra_button.isVisible()
+        assert not page.ipa_label.isVisible()
         session = desktop.session.store.vocabulary_session("cet4")
         assert session.learned == round_number * 10 and session.new_left == 0
         if round_number == 1:
             qtbot.mouseClick(page.extra_button, Qt.LeftButton)
             assert desktop.session.store.vocabulary_session("cet4").new_left == 10
+
+
+def test_offline_phonetics_follow_the_word_on_both_sides_and_in_history(offline_desktop, qtbot):
+    desktop, accounts = offline_desktop
+    desktop.open_user(accounts.register("Learner", "example-password"))
+    window = desktop.session.window
+    window.resize(720, 480)
+    page = open_word_page(window, qtbot)
+    page.scroll.setMaximumHeight(95)
+    QApplication.processEvents()
+
+    def check_phonetics():
+        assert page.ipa_label.isVisible()
+        uk, us = get_exam_ipa(page.word_label.text())
+        assert uk.startswith("/") and us.startswith("/")
+        assert page.ipa_label.text() == f"英式 {uk}　　美式 {us}"
+        return page.ipa_label.text()
+
+    assert page.word_label.text() == "lecture" and page.answer.isHidden()
+    first = check_phonetics()
+    qtbot.mouseClick(page.reveal_button, Qt.LeftButton)
+    assert page.meaning.isVisible() and check_phonetics() == first
+    QApplication.processEvents()
+    viewport = page.scroll.viewport()
+
+    def visible_in_card(label):
+        return viewport.rect().contains(label.mapTo(viewport, label.rect().center()))
+
+    qtbot.waitUntil(lambda: visible_in_card(page.meaning) and visible_in_card(page.ipa_label), timeout=1500)
+    qtbot.mouseClick(page.familiar_button, Qt.LeftButton)
+    assert page.word_label.text() == "schedule" and page.answer.isHidden()
+    second = check_phonetics()
+    assert second != first
+    qtbot.mouseClick(page.previous_button, Qt.LeftButton)
+    assert page.meaning.isVisible() and check_phonetics() == first
+    qtbot.mouseClick(page.resume_button, Qt.LeftButton)
+    assert page.answer.isHidden() and check_phonetics() == second

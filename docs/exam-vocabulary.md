@@ -42,3 +42,23 @@ python tools/build_exam_vocabulary.py ecdict.csv .build/cet-4-allowed.txt .build
 ```
 
 上述命令用于更新版本。用户下载安装包后，词表和释义均从程序内的资源读取。
+
+## 离线英美音标（0.5.2）
+
+七个方向共用 10,821 个词形，每个词形都随包保存英式和美式两列音标。打开卡片即可读取。以 lecture 为例，英式为 /ˈlektʃə/，美式为 /ˈlektʃər/。同一口音的常见读法用顿号分开，例如 read 在现在时、过去时分别读 /riːd/、/red/。词卡按词形保存音标，同形多义词的读法没有与每条释义逐一关联。
+
+| 音标来源 | 英式 | 美式 |
+| --- | ---: | ---: |
+| ipa-dict 地区词表 | 9,960 | 10,345 |
+| eSpeak NG 地区发音规则补全 | 751 | 366 |
+| 项目校订 | 110 | 110 |
+
+- 地区词表固定在 ipa-dict 提交 `972cd67dd5f96bc5660e28070cde26e3928abcd7`。英式源 ipacards 以 eSpeak 转写为基础，选用英格兰标准口音，常在重读元音前标重音，原表排除了多音词。美式源为基于 CMUdict 的 General American 转写，保留源表提供的变体。[ipa-dict 归属说明](https://github.com/open-dict-data/ipa-dict/tree/972cd67dd5f96bc5660e28070cde26e3928abcd7#credits) · [ipacards 转写说明](https://github.com/leoboiko/ipacards/blob/master/deck_description.md) · [CMUdict](https://github.com/cmusphinx/cmudict)
+- 每种口音独立补全缺词，用词卡显示的拼写及大小写输入 eSpeak NG 的 `en-gb` 或 `en-us`。对常见同形词、功能词、缩写和各考试的入门词另行校订，包括 record、us、CD-ROM、résumé。自动转写可能误判低频词的读音，地区和语境也会影响实际发音。[eSpeak NG 1.51](https://github.com/espeak-ng/espeak-ng/tree/1.51) · [校订词形](../tools/exam_ipa_overrides.tsv)
+- 合并后的音标表随包按 GPLv3 提供，并保留各上游来源声明；原始 TSV 可直接读取和修改。[来源及许可说明](../src/translation_assistant/data/IPA-NOTICES.txt) · [GPLv3 全文](../src/translation_assistant/data/IPA-GPL-3.0.txt)
+
+维护者可下载固定版本的[英式词表](https://raw.githubusercontent.com/open-dict-data/ipa-dict/972cd67dd5f96bc5660e28070cde26e3928abcd7/data/en_UK.txt)及[美式词表](https://raw.githubusercontent.com/open-dict-data/ipa-dict/972cd67dd5f96bc5660e28070cde26e3928abcd7/data/en_US.txt)，并准备 eSpeak NG 1.51（本次使用 Ubuntu 的 `1.51+dfsg-12build1` 程序和语音数据）。下列命令会核对两个输入的 SHA-256，读取当前考试词表并写出排序后的 TSV。构建工具只在更新数据时使用。
+
+```sh
+PYTHONPATH=src python tools/build_exam_pronunciations.py en_UK.txt en_US.txt src/translation_assistant/data/exam-pronunciations.tsv
+```

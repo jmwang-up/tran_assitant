@@ -178,3 +178,170 @@ def test_chinese_history_analysis_uses_english_translation_as_example(qtbot, tmp
     assert analysis_text.startswith(translated + "\n\n")
     assert source not in analysis_text
     assert "was postponed：过去时的被动语态。" in analysis_text
+
+
+def _start_report(page, client, monkeypatch):
+    from PySide6.QtCore import QTimer
+    from translation_assistant.ui.summary_dialog import SummaryRangeDialog, SummaryReportDialog
+
+    # Fail immediately if generation would enter a second, blocking dialog loop.
+    def forbidden_modal(_dialog):
+        pytest.fail("生成总结期间不应阻塞主窗口")
+
+    monkeypatch.setattr(SummaryReportDialog, 'exec', forbidden_modal)
+    page._client_factory = lambda: (client, 'example')
+    page.refresh()
+    QTimer.singleShot(0, lambda: page.findChild(SummaryRangeDialog).generate_button.click())
+    page._summarize()
+    return page.findChild(SummaryReportDialog)
+
+
+@pytest.mark.parametrize('background_action', ['hide', 'minimize'])
+def test_background_summary_allows_translation_and_restores_same_job(qtbot, tmp_path, monkeypatch, background_action):
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QApplication
+    from tests.fakes import BlockingClient
+    from translation_assistant.accounts import AccountStore
+    from translation_assistant.model_client import SampleClient
+    from translation_assistant.ui.summary_dialog import SummaryReportDialog
+    from translation_assistant.user_session import UserSession
+
+    accounts = AccountStore(tmp_path / "accounts")
+    session = UserSession(accounts, accounts.register("reader", "example-password"),
+                          client_builder=lambda _: (SampleClient(), True),
+                          settings_opener=lambda *a, **k: False)
+    client = BlockingClient()
+    client.queue("复习报告")
+    try:
+        session.store.save_translation(parse_translation('original', A01_SOURCE, A01_TRANSLATION_PAYLOAD))
+        window, page = session.window, session.window.library
+        window.show()
+        window.library_button.click()
+        report = _start_report(page, client, monkeypatch)
+        qtbot.waitUntil(lambda: client.inflight == 1)
+        assert QApplication.activeModalWidget() is None
+        assert report.windowFlags() & Qt.WindowMinimizeButtonHint
+        report.showMinimized()
+        page.summary_button.click()
+        assert report.isVisible() and not report.isMinimized()
+        report.close()
+        assert not report.isVisible()
+        page.summary_button.click()
+        assert report.isVisible() and len(client.calls) == 1
+        if background_action == 'minimize':
+            report.showMinimized()
+        else:
+            report.close_button.click()
+            assert not report.isVisible()
+        window.library_button.click()
+        window.input_box.setPlainText("A sample sentence.")
+        window.submit_button.click()
+        qtbot.waitUntil(lambda: len(session.store.list_entries()) == 2)
+        client.release_all()
+        qtbot.waitUntil(lambda: len(session.store.list_reports()) == 1)
+        saved, = session.store.list_reports()
+        assert saved.entry_ids == ('original',)
+        assert saved.content == "复习报告"
+        assert window.work_pages.currentWidget() is window.workspace
+        assert '已保存' in window.statusBar().currentMessage()
+        qtbot.waitUntil(lambda: page.findChild(SummaryReportDialog) is None)
+        window.library_button.click()
+        page.tabs.setCurrentIndex(1)
+        page.reports_list.setCurrentRow(0)
+        assert '复习报告' in page.report_detail.toPlainText()
+        assert page.summary_button.text() == '智能总结'
+    finally:
+        client.release_all()
+        session.shutdown()
+
+
+@pytest.mark.parametrize('failure', ['network', 'storage'])
+def test_background_summary_failure_is_available_until_dismissed(qtbot, tmp_path, monkeypatch, failure):
+    from tests.fakes import BlockingClient
+    from translation_assistant.history_store import StorageError
+    page, store = _page(qtbot, tmp_path)
+    client = BlockingClient()
+    if failure == 'storage':
+        def full_disk(*_args):
+            raise StorageError('磁盘已满')
+        monkeypatch.setattr(store, 'save_report', full_disk)
+        client.queue('可以复制的报告')
+        detail = '磁盘已满'
+    else:
+        client.queue(RuntimeError('网络超时'))
+        detail = '网络超时'
+    page.show()
+    try:
+        dialog = _start_report(page, client, monkeypatch)
+        qtbot.waitUntil(lambda: client.inflight == 1)
+        dialog.close_button.click()
+        client.release_all()
+        qtbot.waitUntil(lambda: dialog.worker_finished)
+        assert not dialog.isVisible() and store.list_reports() == ()
+        assert page.summary_button.text() == '查看总结结果'
+        page.summary_button.click()
+        assert dialog.isVisible() and detail in dialog.status_label.text()
+        if failure == 'storage':
+            assert dialog.copy_button.isEnabled() and dialog.report_text.toPlainText() == '可以复制的报告'
+        assert len(client.calls) == 1
+        dialog.close()
+        assert page.summary_button.text() == '智能总结'
+    finally:
+        client.release_all()
+        page.shutdown()
+
+
+def test_background_summary_discards_late_answer_after_stop(qtbot, tmp_path, monkeypatch):
+    from tests.fakes import BlockingClient
+    page, store = _page(qtbot, tmp_path)
+    client = BlockingClient()
+    client.queue('不应保存')
+    page.show()
+    try:
+        dialog = _start_report(page, client, monkeypatch)
+        qtbot.waitUntil(lambda: client.inflight == 1)
+        worker = dialog._worker
+        dialog.stop_button.click()
+        assert not dialog.isVisible()
+        assert page.summary_button.text() == '智能总结'
+        with qtbot.waitSignal(worker.signals.finished):
+            client.release_all()
+        assert store.list_reports() == ()
+    finally:
+        client.release_all()
+        page.shutdown()
+
+
+def test_logout_discards_hidden_summary_after_switching_account(qtbot, tmp_path, monkeypatch):
+    from shiboken6 import isValid
+    from tests.fakes import BlockingClient
+    from translation_assistant.accounts import AccountStore
+    from translation_assistant.user_session import DesktopController
+
+    accounts = AccountStore(tmp_path / 'accounts')
+    first = accounts.register('Alice', 'example-password')
+    second = accounts.register('Bob', 'example-password')
+    client = BlockingClient()
+    client.queue('旧账号回复')
+    app = DesktopController(accounts, client_builder=lambda _: (client, True),
+                            settings_opener=lambda *args, **kwargs: True, quit_callback=lambda: None)
+    try:
+        app.open_user(first)
+        old_store = app.session.store
+        old_store.save_translation(parse_translation('original', A01_SOURCE, A01_TRANSLATION_PAYLOAD))
+        app.session.window.library_button.click()
+        dialog = _start_report(app.session.window.library, client, monkeypatch)
+        qtbot.waitUntil(lambda: client.inflight == 1)
+        worker = dialog._worker
+        dialog.close_button.click()
+        app.session.window.settings_button.click()
+        assert app.session is None
+        app.open_user(second)
+        qtbot.waitUntil(lambda: not isValid(dialog))
+        with qtbot.waitSignal(worker.signals.finished):
+            client.release_all()
+        assert old_store.list_reports() == app.session.store.list_reports() == ()
+        assert app.session.window.library.summary_button.text() == '智能总结'
+    finally:
+        client.release_all()
+        app.shutdown()

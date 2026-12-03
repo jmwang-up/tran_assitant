@@ -336,3 +336,25 @@ Windows 11 x64 对相同的 126 文件快照执行 `python -I -B -u -X utf8 .bui
 **Windows 实机验收**　在隔离示例账号中从 ZIP 解压后启动程序三次。先学习 lecture、schedule，当前词变为 assignment。再次启动后展开 assignment 的释义，实际点击「上一个词」依次看到 schedule、lecture，又通过「下一个词」回到 schedule；返回当前进度时 assignment 的释义仍然展开。第三次启动后再核对最近学过的词和当前进度。三个阶段的已学词数均为 2，今日剩余新词数均为 8，回看和重启前后的词汇进度表逐项相同。
 
 **交付**　`C:\Users\jiami\Downloads\translation_assistant-windows-x64-0.5.1.zip`、项目 `dist/` 中的版本包和通用包，三个副本与校验文件均通过 SHA-256 及 ZIP CRC 复核。ZIP 共 221 项、58,582,579 字节，SHA-256 为 `4d3cf1f5fc0faaf1c6dc430139236f5adfd013f4d7ae409d614951642d30240a`。
+
+## 第十八轮 · 背词英美音标与后台智能总结 0.5.2
+
+**需求与时间**　2026-12-03。背词时需要同时看英式、美式音标。生成智能总结时需要能收起报告窗口，继续翻译和学习。[执行计划](superpowers/plans/2026-12-03-phonetics-background-summary.md) · [验收场景](acceptance.md#二十二052-背词音标与后台总结)
+
+**使用变化**
+
+- 七个考试方向共 10,821 个不同词形，单词下方显示英式和美式音标，离线可用。看释义、到期复习和回看使用屏幕上当前词的音标。较小窗口展开释义时，会滚动到能同时看清音标和释义的位置。
+- 智能总结保留生成前的范围、条目数及模型确认。生成窗口可最小化，点「后台运行」、右上角关闭或按 Esc 也可收起。点「历史与学习」中的「查看总结进度」恢复同一任务。期间可正常翻译，新增的记录保留给下次总结。
+- 成功时自动保存到当前账号的「总结报告」，通过主窗口状态栏提示。后台失败可查看原因，写盘失败时可先复制已生成的报告。点「停止生成」或退出账号、程序会取消等待并丢弃迟到的回复。
+
+**已知限制**　部分音标以地区发音规则自动转写，可能误判低频词。一个词形可列出多个读法，尚未逐义标注。「朗读」使用系统已安装的英语语音。后台总结需要程序保持运行、账号保持登录；服务端可能继续处理已经发出的请求。[音标来源、授权与重建方法](exam-vocabulary.md#离线英美音标052)
+
+**音标及交互回归**　运行 `QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q tests/test_exam_pronunciations.py tests/test_exam_vocab_workflow.py tests/test_exam_vocab_browse.py tests/test_history_ui.py tests/test_summary_dialog.py --tb=short`，33 项通过。逐词校验双口音、实际登录后边总结边翻译、恢复同一任务、保存失败仍可复制，以及换账号后旧回复失效。720 × 480 主窗口逐一检查七个方向，展开释义时可同时看清音标和释义。按词库说明运行 `tools/build_exam_pronunciations.py` 并用 `cmp` 比较，结果逐字节一致。音标 TSV 共 452,581 字节，SHA-256 为 `3b8ad6c09bc85cca518602b0bc5cd932175112c748e0449e8778dd6bd4d4d3cd`。
+
+**Linux 完整回归**　运行 `QT_QPA_PLATFORM=offscreen XDG_CONFIG_HOME=/tmp/tran052-final .venv/bin/python -m pytest -q -p no:cacheprovider --tb=short`，674 项通过，2 项 Windows 专属用例跳过，耗时 63.51 秒。
+
+**Windows 完整回归与构建**　Windows 11 x64 对同一份 133 文件快照运行 `python -I -B -u -X utf8 .build/validate_windows.py <快照目录>`。第一次在设置试译的 Qt 事件循环中中止，随后单独重跑完整套件，674 项通过，2 项非 Windows 分支跳过，耗时 70.61 秒。使用 Python 3.12、PySide6 和 PyInstaller 按 `packaging/windows.spec` 构建，通过 `packaging/create_portable_zip.py` 归档。ZIP 内的音标表、释义词库及其授权文件均与仓库版本逐字节一致。
+
+**Windows 解压实测**　从 ZIP 解压运行，核对登录窗口、主窗口图标与正常退出。用未配置模型的临时账号学习 lecture、schedule，展开释义、前后回看并重启，英美音标均跟随屏幕上的词，回看前后学习进度一致。另一临时账号使用本机模拟模型服务，让总结请求保持等待。在真实窗口最小化报告、恢复进度、点「后台运行」，然后回到主窗口完成一次流式翻译。核对新译文先于报告入库，整个过程仅发出一次总结请求、保存一份报告，后台完成时没有弹窗。此项验证使用模拟服务，未调用付费模型。
+
+**交付**　Windows 下载目录 `C:\Users\jiami\Downloads\translation_assistant-windows-x64-0.5.2.zip` 及项目 `dist/` 的版本包、通用包均已生成。对三个副本执行 SHA-256、校验文件和 ZIP CRC 复核，结果一致。ZIP 共 224 项，58,734,180 字节，SHA-256 为 `d4ba837c60cfb78b4b4a65ff41f93bd6688e7b49f3e14c43a7768d247cbe3159`。
